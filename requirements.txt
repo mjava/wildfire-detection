@@ -1,0 +1,10 @@
+# training / export / evaluation (tested with ultralytics 8.4.223, onnxruntime 1.32, torch 2.15)
+ultralytics==8.4.223
+onnx>=1.17
+onnxruntime>=1.20
+onnxslim>=0.1.40
+pycocotools>=2.0.8
+ensemble-boxes>=1.0.9
+pyyaml
+pyarrow
+huggingface_hub
