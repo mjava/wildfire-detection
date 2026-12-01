@@ -11,7 +11,7 @@ COCO mAP@0.50:0.95 from a model file **strictly under 6 MB** with **INT8 paramet
 - **Quantization:** ONNX Runtime static quantization. Weights are per-channel INT8, activations INT8, biases INT32.
 - **Post-processing:** decoding, NMS and optional flip-TTA run in float in `infer.py`. These steps have no learned parameters.
 
-See [PLAN.md](PLAN.md) for the strategy and [EXPERIMENTS.md](EXPERIMENTS.md) for results.
+See [EXPERIMENTS.md](EXPERIMENTS.md) for results.
 
 ## Layout
 
