@@ -22,9 +22,9 @@ import onnx
 import torch
 import torch.nn as nn
 
-from wfd.postprocess import letterbox, to_input
+from predict import letterbox
 
-SIZE_LIMIT = 6_000_000  # bytes; strictest reading of "6 MB"
+SIZE_LIMIT = 6_291_456  # bytes: all submitted files together must be strictly below this
 IMG_EXTS = {".jpg", ".jpeg", ".png", ".bmp", ".webp"}
 
 
@@ -107,8 +107,8 @@ class CalibReader:
             im = cv2.imread(p)
             if im is None:
                 continue
-            lb, _, _ = letterbox(cv2.cvtColor(im, cv2.COLOR_BGR2RGB), self.imgsz)
-            return {self.input_name: to_input(lb)}
+            lb = letterbox(cv2.cvtColor(im, cv2.COLOR_BGR2RGB), self.imgsz)[0]
+            return {self.input_name: np.ascontiguousarray(lb.transpose(2, 0, 1)[None], dtype=np.float32) / 255.0}
         return None
 
     def rewind(self):
@@ -193,7 +193,7 @@ def main():
     ap.add_argument("--calib-dir", required=True, help="directory of representative training images")
     ap.add_argument("--n-calib", type=int, default=500)
     ap.add_argument("--method", default="minmax", choices=["minmax", "entropy", "percentile"])
-    ap.add_argument("--names", default="Fire,Smoke,Person", help="display names, in class-id order")
+    ap.add_argument("--names", default="Fire,Smoke,Ground vehicle", help="display names, in class-id order")
     ap.add_argument("--keep-fp32", action="store_true")
     ap.add_argument("--seed", type=int, default=0)
     a = ap.parse_args()

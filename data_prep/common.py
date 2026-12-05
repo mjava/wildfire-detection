@@ -1,4 +1,5 @@
-"""Shared helpers: one unified YOLO dataset with classes 0=fire, 1=smoke, 2=person.
+"""Shared helpers: one unified YOLO dataset with classes 0=fire, 1=smoke, 2=ground vehicle
+(the organizer class ids).
 
 Layout written by every importer (Ultralytics convention):
   <out>/images/{train,val}/<prefix>_<name>.jpg
@@ -11,19 +12,22 @@ from __future__ import annotations
 import io
 import json
 import re
+import zlib
 from pathlib import Path
 
 from PIL import Image, ImageOps
 
-CLASS_NAMES = ["fire", "smoke", "person"]
-DISPLAY_NAMES = ["Fire", "Smoke", "Person"]
+CLASS_NAMES = ["fire", "smoke", "vehicle"]
+DISPLAY_NAMES = ["Fire", "Smoke", "Ground vehicle"]  # exact labels predict() must return
 IMG_EXTS = {".jpg", ".jpeg", ".png", ".bmp", ".webp"}
 
 # Source class name -> our class id. Anything not listed is dropped (printed in the summary).
 NAME_ALIASES = {
     "fire": 0, "flame": 0, "flames": 0, "fires": 0,
     "smoke": 1, "smokes": 1,
-    "person": 2, "people": 2, "human": 2, "humans": 2, "pedestrian": 2, "persons": 2,
+    # ground vehicles: cars, trucks, buses and similar
+    "vehicle": 2, "vehicles": 2, "groundvehicle": 2, "car": 2, "cars": 2, "truck": 2, "trucks": 2,
+    "bus": 2, "buses": 2, "van": 2, "pickup": 2, "suv": 2, "firetruck": 2, "lorry": 2,
 }
 
 
@@ -100,8 +104,10 @@ def read_yolo_txt(text: str):
 class Writer:
     """Writes samples into the unified dataset and keeps per-source statistics."""
 
-    def __init__(self, out: str, prefix: str, max_side: int = 640, quality: int = 92, dedupe: bool = True):
+    def __init__(self, out: str, prefix: str, max_side: int = 640, quality: int = 92, dedupe: bool = True,
+                 gray_frac: float = 0.0):
         self.out, self.prefix, self.max_side, self.quality = Path(out), prefix, max_side, quality
+        self.gray_frac = gray_frac  # share of *train* images stored as grayscale (test set has thermal/gray images)
         self.dedupe, self.hashes = dedupe, set()
         self.stats = {"written": {"train": 0, "val": 0}, "duplicates": 0, "empty_images": 0,
                       "boxes": {n: 0 for n in CLASS_NAMES}}
@@ -118,6 +124,9 @@ class Writer:
                 return False
             self.hashes.add(h)
         stem = f"{self.prefix}_{re.sub(r'[^A-Za-z0-9_-]', '_', name)}"
+        if split == "train" and self.gray_frac and (zlib.crc32(stem.encode()) % 1000) < self.gray_frac * 1000:
+            im = im.convert("L").convert("RGB")
+            self.stats["grayscale"] = self.stats.get("grayscale", 0) + 1
         im.save(self.out / "images" / split / f"{stem}.jpg", quality=self.quality)
         rows = clean_boxes(rows)
         (self.out / "labels" / split / f"{stem}.txt").write_text(
@@ -138,7 +147,9 @@ class Writer:
 
 def even_sample(items: list, n: int | None) -> list:
     """Deterministic, evenly spaced subsample -- spreads over cameras/videos when items are sorted."""
-    if not n or n >= len(items):
+    if n is None or n >= len(items):
         return items
+    if n <= 0:
+        return []
     step = len(items) / n
     return [items[int(i * step)] for i in range(n)]

@@ -25,6 +25,18 @@ Data: COCO128 with the 80 COCO classes, 640 px. Calibration used the same 128 im
 
 _To fill in from the `kaggle/02_pretrain.ipynb` outputs (`out/eval_*.json`)._
 
-| Run | Data | imgsz | Time | FP32 mAP | INT8 mAP | Fire | Smoke | Person | Size |
+| Run | Data | imgsz | Time | FP32 mAP | INT8 mAP | Fire | Smoke | Class 2 | Size |
 |---|---|---|---|---|---|---|---|---|---|
-| pre640 | D-Fire + Pyro 12k + COCO-person 12k + pseudo-person | 640 | 8.5 h | | | | | | |
+| pre640 | D-Fire + Pyro 12k + COCO-person 12k + pseudo-person (commit 3b829b8) | 640 | 8.5 h | | | | | (person) | |
+
+The challenge brief changed on 2026-12-05: class 2 is now **Ground vehicle**, not Person. The pre640 checkpoint is
+still used as the initialization, because its fire/smoke features carry over and its class-2 head is retrained.
+
+## 2. Fine-tuning on organizer data
+
+Scored on the 15% organizer holdout with `tools/evaluate.py` (predict.py, top 100 per image, pycocotools).
+
+| Run | Init | Data | imgsz | INT8 mAP | Fire | Smoke | Vehicle | ms/img (2 thr) | Public LB |
+|---|---|---|---|---|---|---|---|---|---|
+| baseline | pre640 (no fine-tune) | — | 640 | | | | — | | |
+| ft960 | pre640 | org + replay + COCO vehicles + pseudo-vehicles | 960 | | | | | | |

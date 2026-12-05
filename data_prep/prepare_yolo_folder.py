@@ -1,7 +1,7 @@
 """Import any YOLO-format folder (D-Fire, Roboflow exports, the organizer set if it is YOLO).
 
 Finds every image under --src, pairs it with its label (sibling 'labels' dir or same dir),
-maps classes to fire/smoke/person and writes into the unified dataset.
+maps classes to fire/smoke/vehicle and writes into the unified dataset.
 
 Class mapping, in priority order:
   1. --class-map "0:smoke,1:fire"     (explicit; required if the folder has no names file)
@@ -17,6 +17,7 @@ from __future__ import annotations
 
 import argparse
 import re
+import zlib
 from collections import Counter
 from pathlib import Path
 
@@ -73,6 +74,9 @@ def main():
     ap.add_argument("--no-dedupe", action="store_true")
     ap.add_argument("--allow-unlabeled", action="store_true",
                     help="treat images without a label file as negatives (default: skip them)")
+    ap.add_argument("--val-frac", type=float, default=None,
+                    help="ignore folder splits and hold out this fraction as val (deterministic hash split)")
+    ap.add_argument("--gray-frac", type=float, default=0.0, help="share of train images stored as grayscale")
     a = ap.parse_args()
 
     src = Path(a.src)
@@ -89,12 +93,17 @@ def main():
     imgs = sorted(p for p in src.rglob("*") if p.suffix.lower() in IMG_EXTS)
     by_split = {"train": [], "val": []}
     for p in imgs:
-        by_split[a.split or split_of(p, src)].append(p)
+        if a.val_frac is not None:
+            key = str(p.relative_to(src).with_suffix(""))
+            sp = "val" if (zlib.crc32(key.encode()) % 10000) < a.val_frac * 10000 else "train"
+        else:
+            sp = a.split or split_of(p, src)
+        by_split[sp].append(p)
     by_split["train"] = even_sample(by_split["train"], a.max_train)
     by_split["val"] = even_sample(by_split["val"], a.max_val)
     print({k: len(v) for k, v in by_split.items()}, "images selected of", len(imgs))
 
-    w = Writer(a.out, a.prefix, a.max_side, dedupe=not a.no_dedupe)
+    w = Writer(a.out, a.prefix, a.max_side, dedupe=not a.no_dedupe, gray_frac=a.gray_frac)
     src_counts, dropped, unlabeled, bad = Counter(), Counter(), 0, 0
     for split, paths in by_split.items():
         for i, p in enumerate(paths):

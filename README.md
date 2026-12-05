@@ -1,15 +1,15 @@
 # wildfire-detection
 
-Fire / Smoke / Person object detector for the Bayes Studio hackathon. The goal is the highest
-COCO mAP@0.50:0.95 from a model file **strictly under 6 MB** with **INT8 parameters**.
+Fire / Smoke / Ground-vehicle object detector for the Bayes Studio hackathon. The goal is the highest COCO
+mAP@0.50:0.95 with a submission (predict.py + model) **strictly below 6,291,456 bytes**, scored on an
+8-core CPU server (4 processes × 2 threads).
 
 **Approach:**
-- **Model:** YOLO11n, starting from COCO-pretrained weights.
-- **Pretraining data:** curated public data (D-Fire, Pyro-SDIS, COCO persons), with person boxes
-  added by a large COCO model to fire/smoke images that never labelled people.
-- **Fine-tuning:** on the organizer data at a higher input size.
-- **Quantization:** ONNX Runtime static quantization. Weights are per-channel INT8, activations INT8, biases INT32.
-- **Post-processing:** decoding, NMS and optional flip-TTA run in float in `infer.py`. These steps have no learned parameters.
+- **Model:** YOLO11n. It is pretrained on public fire/smoke data (D-Fire, Pyro-SDIS) plus COCO vehicles, then fine-tuned on the organizer data at 960 px.
+- **Missing vehicle labels:** cars and trucks in the public fire images were never labelled. A large COCO model adds those boxes (pseudo-labels).
+- **Grayscale:** 5% of training images are stored as grayscale, because the test set contains some thermal/grayscale images.
+- **Export:** ONNX Runtime static quantization. Weights are per-channel INT8, activations INT8, biases INT32.
+- **Post-processing:** box decoding (DFL), sigmoid and NMS run in float inside `predict.py`. These steps have no learned parameters.
 
 See [EXPERIMENTS.md](EXPERIMENTS.md) for results.
 
@@ -17,51 +17,32 @@ See [EXPERIMENTS.md](EXPERIMENTS.md) for results.
 
 | Path | What it does |
 |---|---|
-| `infer.py` | Submission inference script: RGB images → `{label, bbox [x_min,y_min,x_max,y_max], score}` |
-| `wfd/` | Runtime: ONNX Runtime detector, letterbox, decoding, NMS, TTA/WBF |
-| `data_prep/` | Import D-Fire / any YOLO folder, Pyro-SDIS, COCO persons into one dataset (0 fire, 1 smoke, 2 person) |
-| `tools/pseudo_label_person.py` | Add person boxes to fire/smoke images using a large COCO model |
+| `predict.py` | Submission entry point: `load_model(path)`, `predict(model, rgb_image)` → `[{"label", "box", "score"}]`. Uses only numpy, cv2 and onnxruntime. |
+| `data_prep/prepare_yolo_folder.py` | Imports any YOLO folder (organizer data, D-Fire) with a class map, holdout split and grayscale share |
+| `data_prep/prepare_pyro_sdis.py`, `prepare_coco_vehicle.py` | Public data importers |
+| `data_prep/copy_subset.py` | Replays a capped subset of public data into the fine-tuning set |
+| `tools/pseudo_label_vehicle.py` | Adds car/bus/truck boxes to public fire/smoke images using YOLO11x (inference only) |
 | `tools/train.py` | Ultralytics training wrapper (time-boxed) |
-| `tools/export_int8.py` | `.pt` → FP32 ONNX (raw head outputs) → INT8 QDQ ONNX; checks size < 6,000,000 bytes and that every weight is INT8 |
-| `tools/evaluate.py` | pycocotools mAP@0.50:0.95 of the ONNX file itself, per class |
-| `kaggle/01_data_prep.ipynb` | Builds the public dataset on a Kaggle CPU notebook |
-| `kaggle/02_pretrain.ipynb` | Pseudo-labels people, pretrains on a T4, exports INT8, evaluates |
+| `tools/export_int8.py` | `.pt` → ONNX with raw head outputs → INT8 QDQ ONNX; checks size and that every weight is INT8 |
+| `tools/evaluate.py` | Scores the model the way the server does: `predict.py`, pycocotools, top 100 detections, latency on 2 threads |
+| `tools/make_submission.py` | Builds the zip (`predict.py` + model at the zip root), checks total size, runs a smoke test |
+| `kaggle/01–04_*.ipynb` | Public data → pretraining → organizer data → fine-tune and package |
 
-## Inference
+## Reproduce (Kaggle)
 
-```bash
-pip install -r requirements-infer.txt
-python infer.py --model model_int8.onnx --source images/ --out detections.json
-```
+1. `01_data_prep`: CPU notebook. Builds the public dataset.
+2. `02_pretrain`: T4. Adds vehicle pseudo-labels and pretrains YOLO11n at 640.
+   The run we submitted used commit `3b829b8`, which had COCO persons as class 2, from the first challenge brief.
+3. `03_org_data`: CPU notebook. Imports the organizer data (15% holdout) and the public replay, and builds a baseline submission.
+4. `04_finetune`: T4. Fine-tunes at 960, exports INT8, evaluates on the holdout and writes `submission_<name>.zip`.
 
-```python
-from infer import load_model
-det = load_model("model_int8.onnx")
-dets = det(rgb_uint8_image)  # [{"label": "Smoke", "bbox": [x1, y1, x2, y2], "score": 0.91}, ...]
-```
-
-## Reproduce
-
-1. **Build the dataset:** run `kaggle/01_data_prep.ipynb` on a Kaggle notebook with no GPU and Internet on,
-   with the D-Fire mirror `sayedgamal99/smoke-fire-detection-yolo` added as input.
-2. **Pretrain:** run `kaggle/02_pretrain.ipynb` on a T4 with notebook 01's output as input.
-3. **Run locally instead:**
-   ```bash
-   pip install -r requirements.txt
-   python -m data_prep.prepare_yolo_folder --src <dfire> --out data/wfd --prefix dfire
-   python -m data_prep.prepare_pyro_sdis --out data/wfd
-   python -m data_prep.prepare_coco_person --out data/wfd
-   python -m data_prep.finalize --root data/wfd
-   python -m tools.pseudo_label_person --root data/wfd --sources dfire,pyro
-   python -m tools.train --data data/wfd/data.yaml --model yolo11n.pt --imgsz 640 --hours 8.5 --name pre640
-   python -m tools.export_int8 --weights runs/pre640/weights/best.pt --calib-dir data/wfd/images/train --out model_int8.onnx
-   python -m tools.evaluate --model model_int8.onnx --images data/wfd/images/val
-   ```
+Before uploading, also run the organizers' `check_submission.py` (from the starting kit) on the unzipped folder.
 
 ## Datasets and licenses
 
+- **Organizer training set:** provided by Bayes Studio.
 - **D-Fire** (Gaia, solutions on demand): images from third-party sources stay under their providers' terms.
   Cite: de Venâncio et al., *Neural Computing and Applications*, 2022.
-- **Pyro-SDIS** (Pyronear / SDIS): Apache-2.0.
-- **COCO 2017:** annotations are CC BY 4.0. Images are under Flickr terms.
-- **Ultralytics:** AGPL-3.0.
+- **Pyro-SDIS** (Pyronear / SDIS, Hugging Face `pyronear/pyro-sdis`): Apache-2.0.
+- **COCO 2017** (car, bus and truck in the final model; person in the first pretraining run): annotations are CC BY 4.0, images are under Flickr terms.
+- **Pretrained weights:** Ultralytics YOLO11n (COCO) for initialization, YOLO11x (COCO) for pseudo-labels only. Ultralytics is AGPL-3.0.

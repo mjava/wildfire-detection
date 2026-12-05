@@ -1,0 +1,153 @@
+"""Submission entry point: load_model(model_path) and predict(model, image).
+
+Self-contained (numpy + cv2 + onnxruntime only) so it runs unchanged on the scoring server:
+8-core CPU, 4 processes x 2 threads, no GPU, no internet.
+
+The ONNX model (tools/export_int8.py) outputs raw per-level head tensors; box decoding (DFL),
+sigmoid and class-aware NMS run here in float -- they have no learned parameters.
+
+Local use:
+  python predict.py --model model.onnx --source images/ --out detections.json
+"""
+from __future__ import annotations
+
+import json
+import os
+
+import cv2
+import numpy as np
+import onnxruntime as ort
+
+LABELS = ("Fire", "Smoke", "Ground vehicle")  # class ids 0, 1, 2 -- exact strings the scorer expects
+CONF = 0.001      # keep low-confidence boxes: mAP rewards ranking, dropping them only lowers recall
+IOU = 0.7         # NMS IoU threshold
+MAX_DET = 100     # the scorer evaluates the top 100 per image
+MAX_CANDIDATES = 30000
+THREADS = 2       # each scoring process is pinned to 2 cores
+
+
+def load_model(model_path: str):
+    so = ort.SessionOptions()
+    so.intra_op_num_threads = THREADS
+    so.inter_op_num_threads = 1
+    so.graph_optimization_level = ort.GraphOptimizationLevel.ORT_ENABLE_ALL
+    sess = ort.InferenceSession(model_path, so, providers=["CPUExecutionProvider"])
+    meta = sess.get_modelmeta().custom_metadata_map
+    cfg = json.loads(meta["wfd"]) if "wfd" in meta else {}
+    return {
+        "sess": sess,
+        "input": sess.get_inputs()[0].name,
+        "names": cfg.get("names", list(LABELS)),
+        "nl": cfg.get("nl", 3),
+        "reg_max": cfg.get("reg_max", 16),
+        "strides": cfg.get("strides", [8.0, 16.0, 32.0]),
+        "imgsz": int(os.environ.get("WFD_IMGSZ", cfg.get("imgsz", 640))),
+    }
+
+
+def letterbox(img, size, stride=32, color=114):
+    h, w = img.shape[:2]
+    r = size / max(h, w)
+    nh, nw = int(round(h * r)), int(round(w * r))
+    if (nh, nw) != (h, w):
+        img = cv2.resize(img, (nw, nh), interpolation=cv2.INTER_LINEAR)
+    H, W = int(np.ceil(nh / stride) * stride), int(np.ceil(nw / stride) * stride)
+    top, left = (H - nh) // 2, (W - nw) // 2
+    img = cv2.copyMakeBorder(img, top, H - nh - top, left, W - nw - left, cv2.BORDER_CONSTANT,
+                             value=(color, color, color))
+    return img, r, left, top
+
+
+def decode(outs, nl, reg_max, strides):
+    boxes, scores = [], []
+    proj = np.arange(reg_max, dtype=np.float32)[None, :, None]
+    for i in range(nl):
+        box, cls = outs[i][0], outs[nl + i][0]
+        _, h, w = box.shape
+        if reg_max > 1:  # DFL: softmax over bins, then expectation
+            b = box.reshape(4, reg_max, h * w)
+            b = np.exp(b - b.max(axis=1, keepdims=True))
+            dist = (b / b.sum(axis=1, keepdims=True) * proj).sum(1)
+        else:
+            dist = box.reshape(4, h * w)
+        ys, xs = np.meshgrid(np.arange(h, dtype=np.float32), np.arange(w, dtype=np.float32), indexing="ij")
+        ax, ay, s = xs.reshape(-1) + 0.5, ys.reshape(-1) + 0.5, strides[i]
+        boxes.append(np.stack([(ax - dist[0]) * s, (ay - dist[1]) * s, (ax + dist[2]) * s, (ay + dist[3]) * s], 1))
+        scores.append(1.0 / (1.0 + np.exp(-np.clip(cls.reshape(cls.shape[0], -1).T, -50, 50))))
+    return np.concatenate(boxes), np.concatenate(scores)
+
+
+def nms(boxes, scores, iou_thr):
+    order = scores.argsort()[::-1]
+    x1, y1, x2, y2 = boxes.T
+    areas = np.clip(x2 - x1, 0, None) * np.clip(y2 - y1, 0, None)
+    keep = []
+    while order.size:
+        i = order[0]
+        keep.append(i)
+        if len(keep) >= MAX_DET:
+            break
+        rest = order[1:]
+        iw = np.clip(np.minimum(x2[i], x2[rest]) - np.maximum(x1[i], x1[rest]), 0, None)
+        ih = np.clip(np.minimum(y2[i], y2[rest]) - np.maximum(y1[i], y1[rest]), 0, None)
+        inter = iw * ih
+        order = rest[inter / (areas[i] + areas[rest] - inter + 1e-9) <= iou_thr]
+    return np.asarray(keep, dtype=np.int64)
+
+
+def predict_arrays(model, image):
+    """-> boxes [K,4] xyxy original pixels, scores [K], class ids [K] (sorted by score)."""
+    if image.ndim == 2:
+        image = np.stack([image] * 3, -1)
+    elif image.shape[2] == 4:
+        image = image[:, :, :3]
+    h, w = image.shape[:2]
+    lb, r, left, top = letterbox(np.ascontiguousarray(image), model["imgsz"])
+    x = np.ascontiguousarray(lb.transpose(2, 0, 1)[None], dtype=np.float32) / 255.0
+    outs = model["sess"].run(None, {model["input"]: x})
+    boxes, scores = decode(outs, model["nl"], model["reg_max"], model["strides"])
+    ai, ci = np.nonzero(scores > CONF)  # one candidate per (anchor, class)
+    sc = scores[ai, ci]
+    if sc.size == 0:
+        return np.zeros((0, 4), np.float32), np.zeros(0, np.float32), np.zeros(0, np.int64)
+    if sc.size > MAX_CANDIDATES:
+        top_k = np.argpartition(-sc, MAX_CANDIDATES)[:MAX_CANDIDATES]
+        ai, ci, sc = ai[top_k], ci[top_k], sc[top_k]
+    b = boxes[ai]
+    keep = nms(b + ci[:, None].astype(np.float32) * 8192.0, sc, IOU)  # class-aware via offset
+    b, sc, ci = b[keep], sc[keep], ci[keep]
+    b[:, [0, 2]] = ((b[:, [0, 2]] - left) / r).clip(0, w)
+    b[:, [1, 3]] = ((b[:, [1, 3]] - top) / r).clip(0, h)
+    return b, sc, ci
+
+
+def predict(model, image):
+    """image: HxWx3 uint8 RGB at original resolution. Returns [{"label", "box", "score"}, ...]."""
+    b, s, c = predict_arrays(model, image)
+    names = model["names"]
+    out = []
+    for bi, si, ci in zip(b, s, c):
+        label = names[int(ci)] if int(ci) < len(names) else None
+        if label not in LABELS or bi[2] <= bi[0] or bi[3] <= bi[1]:
+            continue  # unknown class or degenerate box
+        out.append({"label": label, "box": [float(v) for v in bi], "score": float(si)})
+    return out
+
+
+if __name__ == "__main__":
+    import argparse
+    from pathlib import Path
+
+    ap = argparse.ArgumentParser()
+    ap.add_argument("--model", required=True)
+    ap.add_argument("--source", required=True, help="image file or directory")
+    ap.add_argument("--out", default="detections.json")
+    a = ap.parse_args()
+    m = load_model(a.model)
+    src = Path(a.source)
+    exts = {".jpg", ".jpeg", ".png", ".bmp", ".webp"}
+    files = sorted(p for p in src.rglob("*") if p.suffix.lower() in exts) if src.is_dir() else [src]
+    res = [{"image": str(p), "detections": predict(m, cv2.cvtColor(cv2.imread(str(p)), cv2.COLOR_BGR2RGB))}
+           for p in files]
+    Path(a.out).write_text(json.dumps(res, indent=1))
+    print(f"{len(files)} images, {sum(len(r['detections']) for r in res)} detections -> {a.out}")

@@ -48,6 +48,7 @@ def main():
     ap.add_argument("--n-val", type=int, default=1500)
     ap.add_argument("--max-side", type=int, default=640)
     ap.add_argument("--prefix", default="pyro")
+    ap.add_argument("--gray-frac", type=float, default=0.0)
     a = ap.parse_args()
 
     import pyarrow.parquet as pq
@@ -65,7 +66,7 @@ def main():
         by_split["val" if any(k in s.name.lower() for k in ("val", "test")) else "train"].append(s)
     print({k: [s.name for s in v] for k, v in by_split.items()})
 
-    w = Writer(a.out, a.prefix, a.max_side)
+    w = Writer(a.out, a.prefix, a.max_side, gray_frac=a.gray_frac)
     cols = None
     for split, files in by_split.items():
         # pass 1: names only, to choose an even subsample
