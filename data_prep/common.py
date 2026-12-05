@@ -115,27 +115,37 @@ class Writer:
             (self.out / "images" / s).mkdir(parents=True, exist_ok=True)
             (self.out / "labels" / s).mkdir(parents=True, exist_ok=True)
 
-    def write(self, split: str, name: str, im: Image.Image, rows) -> bool:
+    def encode(self, split: str, name: str, im: Image.Image):
+        """Stateless part (safe in worker processes): resize, optional grayscale, hash, JPEG-encode."""
         im = resize_max(im, self.max_side)
-        if self.dedupe:
-            h = dhash(im)
+        h = dhash(im) if self.dedupe else None
+        stem = f"{self.prefix}_{re.sub(r'[^A-Za-z0-9_-]', '_', name)}"
+        gray = split == "train" and self.gray_frac and (zlib.crc32(stem.encode()) % 1000) < self.gray_frac * 1000
+        if gray:
+            im = im.convert("L").convert("RGB")
+        buf = io.BytesIO()
+        im.save(buf, format="JPEG", quality=self.quality)
+        return stem, buf.getvalue(), h, bool(gray)
+
+    def write_encoded(self, split: str, stem: str, data: bytes, h, gray: bool, rows) -> bool:
+        if h is not None:
             if h in self.hashes:
                 self.stats["duplicates"] += 1
                 return False
             self.hashes.add(h)
-        stem = f"{self.prefix}_{re.sub(r'[^A-Za-z0-9_-]', '_', name)}"
-        if split == "train" and self.gray_frac and (zlib.crc32(stem.encode()) % 1000) < self.gray_frac * 1000:
-            im = im.convert("L").convert("RGB")
-            self.stats["grayscale"] = self.stats.get("grayscale", 0) + 1
-        im.save(self.out / "images" / split / f"{stem}.jpg", quality=self.quality)
+        (self.out / "images" / split / f"{stem}.jpg").write_bytes(data)
         rows = clean_boxes(rows)
         (self.out / "labels" / split / f"{stem}.txt").write_text(
-            "".join(f"{c} {cx:.6f} {cy:.6f} {w:.6f} {h:.6f}\n" for c, cx, cy, w, h in rows))
+            "".join(f"{c} {cx:.6f} {cy:.6f} {w:.6f} {bh:.6f}\n" for c, cx, cy, w, bh in rows))
         self.stats["written"][split] += 1
         self.stats["empty_images"] += not rows
+        self.stats["grayscale"] = self.stats.get("grayscale", 0) + gray
         for r in rows:
             self.stats["boxes"][CLASS_NAMES[r[0]]] += 1
         return True
+
+    def write(self, split: str, name: str, im: Image.Image, rows) -> bool:
+        return self.write_encoded(split, *self.encode(split, name, im), rows)
 
     def finish(self, extra: dict | None = None):
         rep = {"source": self.prefix, **self.stats, **(extra or {})}
