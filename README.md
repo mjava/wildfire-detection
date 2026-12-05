@@ -31,10 +31,14 @@ See [EXPERIMENTS.md](EXPERIMENTS.md) for results.
 ## Reproduce (Kaggle)
 
 1. `01_data_prep`: CPU notebook. Builds the public dataset.
-2. `02_pretrain`: T4. Adds vehicle pseudo-labels and pretrains YOLO11n at 640.
-   The run we submitted used commit `3b829b8`, which had COCO persons as class 2, from the first challenge brief.
-3. `03_org_data`: CPU notebook. Imports the organizer data (15% holdout) and the public replay, and builds a baseline submission.
-4. `04_finetune`: T4. Fine-tunes at 960, exports INT8, evaluates on the holdout and writes `submission_<name>.zip`.
+2. `02_pretrain` (optional): T4. Adds vehicle pseudo-labels and pretrains YOLO11n at 640 on public data only.
+3. `03_org_data`: CPU notebook. Imports the organizer data (15% holdout) and the public replay.
+4. `04_finetune`: T4. Trains at 960 from notebook 02's checkpoint, or from COCO YOLO11n when it isn't attached.
+   Then exports INT8, evaluates on the holdout and writes `submission_<name>.zip`.
+
+Training, export and quantization use the scoring image's library versions (`requirements.txt`).
+`tools/test_in_docker.sh submission.zip val/images --map` runs a submission inside `najafabadiah/wildfire-eval:1`
+offline on 2 CPUs and reports latency and mAP.
 
 Before uploading, also run the organizers' `check_submission.py` (from the starting kit) on the unzipped folder.
 
