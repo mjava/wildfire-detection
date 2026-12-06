@@ -10,6 +10,10 @@ Source = the part of the original filename before the first "__", e.g.
 
   python -m data_prep.balanced_subset --src C:\\wfd_org --out C:\\wfd_org_sub --train 100000 --val 6000
 Files are hard-linked when possible (instant, no extra disk), otherwise copied.
+
+  --max-side-train 704: re-encode only the TRAIN images at <= 704 px on the long side (for 640 px training:
+  ~half the bytes, faster JPEG decoding on Kaggle's 4 CPUs). Validation images are always kept as they are,
+  so scores stay comparable. The selection is deterministic: the same --val gives the same validation set.
 """
 from __future__ import annotations
 
@@ -19,6 +23,7 @@ import os
 import re
 import shutil
 from collections import Counter, defaultdict
+from concurrent.futures import ProcessPoolExecutor
 from pathlib import Path
 
 from .common import CLASS_NAMES, even_sample
@@ -51,16 +56,32 @@ def link_or_copy(a: Path, b: Path):
         shutil.copy2(a, b)
 
 
+def resize_copy(args):
+    """Re-encode one image at <= max_side px (keeps its mode, e.g. grayscale); link it if already small."""
+    from PIL import Image
+    from .common import resize_max
+    src, dst, max_side, quality = args
+    with Image.open(src) as im:
+        if max(im.size) <= max_side:
+            link_or_copy(Path(src), Path(dst))
+            return
+        im = resize_max(im.convert("L") if im.mode == "L" else im.convert("RGB"), max_side)
+        im.save(dst, format="JPEG", quality=quality)
+
+
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--src", required=True, help="converted dataset (images/ labels/ sources/)")
     ap.add_argument("--out", required=True)
     ap.add_argument("--train", type=int, default=100000)
     ap.add_argument("--val", type=int, default=6000)
+    ap.add_argument("--max-side-train", type=int, default=None, help="re-encode train images at <= this size")
+    ap.add_argument("--quality", type=int, default=90)
+    ap.add_argument("--workers", type=int, default=os.cpu_count())
     a = ap.parse_args()
 
     src, out = Path(a.src), Path(a.out)
-    report = {"src": str(src)}
+    report = {"src": str(src), "max_side_train": a.max_side_train}
     for split, total in (("train", a.train), ("val", a.val)):
         by_src = defaultdict(list)
         for ip in sorted((src / "images" / split).glob("*.jpg")):
@@ -69,16 +90,27 @@ def main():
         (out / "images" / split).mkdir(parents=True, exist_ok=True)
         (out / "labels" / split).mkdir(parents=True, exist_ok=True)
         boxes, empty, n = Counter(), 0, 0
+        resize = a.max_side_train if split == "train" else None
+        jobs = []
         for s, paths in by_src.items():
             for ip in even_sample(paths, take[s]):  # spread over each source's videos / scenes
                 lp = src / "labels" / split / (ip.stem + ".txt")
-                link_or_copy(ip, out / "images" / split / ip.name)
+                if resize:
+                    jobs.append((str(ip), str(out / "images" / split / ip.name), resize, a.quality))
+                else:
+                    link_or_copy(ip, out / "images" / split / ip.name)
                 lines = [l for l in (lp.read_text().splitlines() if lp.exists() else []) if l.strip()]
                 (out / "labels" / split / lp.name).write_text("".join(l + "\n" for l in lines))
                 empty += not lines
                 for l in lines:
                     boxes[CLASS_NAMES[int(l.split()[0])]] += 1
                 n += 1
+        if jobs:
+            print(f"{split}: re-encoding {len(jobs)} images at <= {resize} px with {a.workers} workers ...", flush=True)
+            with ProcessPoolExecutor(a.workers) as ex:
+                for i, _ in enumerate(ex.map(resize_copy, jobs, chunksize=64), 1):
+                    if i % 10000 == 0:
+                        print(f"  {i}/{len(jobs)}", flush=True)
         report[split] = {"images": n, "empty": empty, "boxes": dict(boxes),
                          "per_source": {s: [take[s], len(v)] for s, v in sorted(by_src.items(), key=lambda kv: -len(kv[1]))}}
         print(f"{split}: {n} images from {len(by_src)} sources, cap per source = {max(take.values()) if take else 0}")
