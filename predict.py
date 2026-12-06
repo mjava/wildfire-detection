@@ -5,6 +5,9 @@ Self-contained (numpy + cv2 + onnxruntime only) so it runs unchanged on the scor
 
 The ONNX model (tools/export_int8.py) outputs raw per-level head tensors; box decoding (DFL),
 sigmoid and class-aware NMS run here in float -- they have no learned parameters.
+Optional test-time augmentation (model metadata "tta" or env WFD_TTA): "flip" also runs the
+mirrored image and averages both predictions anchor by anchor; "flip-nms" pools both box sets
+before NMS.
 
 Local use:
   python predict.py --model model.onnx --source images/ --out detections.json
@@ -51,6 +54,7 @@ def load_model(model_path: str):
         "strides": cfg.get("strides", [8.0, 16.0, 32.0]),
         "imgsz": int(os.environ.get("WFD_IMGSZ", cfg.get("imgsz", 640))),
         "iou": float(os.environ.get("WFD_IOU", cfg.get("iou", IOU))),
+        "tta": os.environ.get("WFD_TTA", cfg.get("tta", "")),
     }
 
 
@@ -67,22 +71,38 @@ def letterbox(img, size, stride=32, color=114):
     return img, r, left, top
 
 
-def decode(outs, nl, reg_max, strides):
-    boxes, scores = [], []
-    proj = np.arange(reg_max, dtype=np.float32)[None, :, None]
+def head(outs, nl, reg_max):
+    """Raw head outputs -> per level (dist [4,h,w] in stride units, class probs [C,h,w])."""
+    proj = np.arange(reg_max, dtype=np.float32)[None, :, None, None]
+    levels = []
     for i in range(nl):
         box, cls = outs[i][0], outs[nl + i][0]
-        _, h, w = box.shape
         if reg_max > 1:  # DFL: softmax over bins, then expectation
-            b = box.reshape(4, reg_max, h * w)
+            b = box.reshape(4, reg_max, *box.shape[1:])
             b = np.exp(b - b.max(axis=1, keepdims=True))
             dist = (b / b.sum(axis=1, keepdims=True) * proj).sum(1)
         else:
-            dist = box.reshape(4, h * w)
+            dist = box
+        levels.append((dist, 1.0 / (1.0 + np.exp(-np.clip(cls, -50, 50)))))
+    return levels
+
+
+def unflip(levels):
+    """Predictions on a horizontally mirrored input -> predictions for the original input.
+    The anchor grid mirrors exactly (the letterboxed width is a multiple of every stride);
+    the left and right distances swap."""
+    return [(d[[2, 1, 0, 3], :, ::-1], p[:, :, ::-1]) for d, p in levels]
+
+
+def decode(levels, strides):
+    boxes, scores = [], []
+    for (dist, prob), s in zip(levels, strides):
+        _, h, w = dist.shape
+        dist = dist.reshape(4, h * w)
         ys, xs = np.meshgrid(np.arange(h, dtype=np.float32), np.arange(w, dtype=np.float32), indexing="ij")
-        ax, ay, s = xs.reshape(-1) + 0.5, ys.reshape(-1) + 0.5, strides[i]
+        ax, ay = xs.reshape(-1) + 0.5, ys.reshape(-1) + 0.5
         boxes.append(np.stack([(ax - dist[0]) * s, (ay - dist[1]) * s, (ax + dist[2]) * s, (ay + dist[3]) * s], 1))
-        scores.append(1.0 / (1.0 + np.exp(-np.clip(cls.reshape(cls.shape[0], -1).T, -50, 50))))
+        scores.append(prob.reshape(prob.shape[0], -1).T)
     return np.concatenate(boxes), np.concatenate(scores)
 
 
@@ -113,8 +133,15 @@ def predict_arrays(model, image):
     h, w = image.shape[:2]
     lb, r, left, top = letterbox(np.ascontiguousarray(image), model["imgsz"])
     x = np.ascontiguousarray(lb.transpose(2, 0, 1)[None], dtype=np.float32) / 255.0
-    outs = model["sess"].run(None, {model["input"]: x})
-    boxes, scores = decode(outs, model["nl"], model["reg_max"], model["strides"])
+    run = lambda t: head(model["sess"].run(None, {model["input"]: t}), model["nl"], model["reg_max"])
+    levels, tta = run(x), model.get("tta", "")
+    if tta == "flip":  # average the two predictions anchor by anchor
+        f = unflip(run(np.ascontiguousarray(x[..., ::-1])))
+        levels = [((d + df) / 2, (p + pf) / 2) for (d, p), (df, pf) in zip(levels, f)]
+    boxes, scores = decode(levels, model["strides"])
+    if tta == "flip-nms":  # pool both box sets; NMS below merges them
+        fb, fs = decode(unflip(run(np.ascontiguousarray(x[..., ::-1]))), model["strides"])
+        boxes, scores = np.concatenate([boxes, fb]), np.concatenate([scores, fs])
     ai, ci = np.nonzero(scores > CONF)  # one candidate per (anchor, class)
     sc = scores[ai, ci]
     if sc.size == 0:

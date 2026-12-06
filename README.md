@@ -8,8 +8,9 @@ mAP@0.50:0.95 with a submission (predict.py + model) **strictly below 6,291,456 
 - **Model:** YOLO11n. It is pretrained on public fire/smoke data (D-Fire, Pyro-SDIS) plus COCO vehicles, then fine-tuned on the organizer data at 960 px.
 - **Missing vehicle labels:** cars and trucks in the public fire images were never labelled. A large COCO model adds those boxes (pseudo-labels).
 - **Grayscale:** 5% of training images are stored as grayscale, because the test set contains some thermal/grayscale images.
-- **Export:** ONNX Runtime static quantization. Weights are per-channel INT8, activations INT8, biases INT32.
+- **Export:** weights-only INT8. Weights are per-channel INT8 and biases INT32; activations stay FP32 (full INT8 with quantized activations cost 7.5 mAP points).
 - **Post-processing:** box decoding (DFL), sigmoid and NMS run in float inside `predict.py`. These steps have no learned parameters.
+- **Optional test-time augmentation:** `flip` also runs the mirrored image and averages the two predictions anchor by anchor.
 
 See [EXPERIMENTS.md](EXPERIMENTS.md) for results.
 
@@ -26,8 +27,9 @@ See [EXPERIMENTS.md](EXPERIMENTS.md) for results.
 | `tools/export_fp16w.py` | `.pt` → ONNX with FP16-stored weights (cast to FP32 at load): about FP32 accuracy at ~5.2 MB |
 | `tools/export_int8.py` | `.pt` → ONNX with raw head outputs → INT8 (calibrated QDQ, or `--method weights-only`: INT8 weights, FP32 activations); checks size and that every weight is INT8 |
 | `tools/evaluate.py` | Scores the model the way the server does: `predict.py`, pycocotools, top 100 detections, latency on 2 threads |
+| `tools/set_options.py` | Changes the settings stored in a model (inference size, NMS IoU, TTA) without re-exporting |
 | `tools/make_submission.py` | Builds the zip (`predict.py` + model at the zip root), checks total size, runs a smoke test |
-| `kaggle/01–05_*.ipynb` | Public data → pretraining → organizer data → fine-tune and package → re-export |
+| `kaggle/01–06_*.ipynb` | Public data → pretraining → organizer data → fine-tune and package → re-export → TTA test |
 
 ## Reproduce (Kaggle)
 
@@ -35,9 +37,10 @@ See [EXPERIMENTS.md](EXPERIMENTS.md) for results.
 2. `02_pretrain` (optional): T4. Adds vehicle pseudo-labels and pretrains YOLO11n at 640 on public data only.
 3. `03_org_data`: CPU notebook. Imports the organizer data (15% holdout) and the public replay.
 4. `04_finetune`: T4 x2 (both GPUs; x1 also works). Run 1 (`ft960`): COCO YOLO11n, 960 px. Run 2 (`ft640`, the current default): continues from `ft960_best.pt` at 640 px.
-   Then exports weights-only INT8, scores two sizes and three NMS IoU thresholds, and packages the best.
+   Then exports weights-only INT8, scores three sizes and three NMS IoU thresholds, and packages the best.
 5. `05_reexport`: CPU notebook. Re-exports notebook 04's checkpoint as weights-only INT8 (800, 960 px) and FP16 weights (800),
    evaluates each and writes `submission_<variant>_<size>.zip` (full INT8 lost 7.5 mAP on ft960).
+6. `06_tta`: CPU notebook. Scores flip TTA (`flip`, `flip-nms`) at 800 and 960 px against no TTA and packages the best.
 
 Training, export and quantization use the scoring image's library versions (`requirements.txt`).
 `tools/test_in_docker.sh submission.zip val/images --map` runs a submission inside `najafabadiah/wildfire-eval:1`

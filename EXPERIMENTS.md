@@ -73,6 +73,14 @@ boxes), 960 px, 9 h on 2x T4 (19 epochs, batch 32, SGD lr0 0.01, cosine). COCO v
   (0.3419 vs 0.3416, noise); 0.5 is lower on mAP50-95 (0.339) but higher on mAP50. 960 px adds 0.004 but its
   p95 latency on Kaggle's CPU is 981 ms, too close to the ~1 s limit.
 
+- **Flip test-time augmentation** (`predict.py`, model setting `tta`): the mirrored image runs too and the
+  predictions are merged. `flip` averages class probabilities and box distances anchor by anchor (the anchor
+  grid mirrors exactly because the letterboxed width is a multiple of every stride); `flip-nms` pools both box
+  sets before NMS. On COCO128 (YOLO11n w8, 3 classes scored): none 0.2988, flip 0.3069 (+0.8), flip-nms 0.3080
+  (+0.9, but mAP50 drops 1.1). Inference time doubles (106 → 218 ms locally; 95 ms median at 640 px in the
+  scoring image with 2 threads). Without TTA the output is identical to before. Wildfire result: notebook 06.
+  (An earlier test in section 0 pooled flip and a 1.2× scale with NMS: -0.3 mAP50-95.)
+
 ## 3. Leaderboard
 
 | Date | File | Local mAP50-95 | Public LB |
