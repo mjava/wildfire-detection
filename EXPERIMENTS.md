@@ -47,9 +47,11 @@ boxes), 960 px, 9 h on 2x T4 (19 epochs, batch 32, SGD lr0 0.01, cosine). COCO v
 | ft960 | INT8 QDQ, MinMax, 500 calib | 2,812,180 | 960 | 0.273 | 0.445 | 0.157 | 0.216 | 0.444 | 434 / 727 |
 | ft960 | INT8 | 2,812,180 | 800 | 0.274 | 0.448 | 0.159 | 0.229 | 0.434 | 308 / 524 |
 | ft960 | INT8 | 2,812,180 | 1120 | 0.256 | 0.426 | 0.145 | 0.184 | 0.438 | 580 / 944 |
-| ft960 | Weights-only INT8 (`--method weights-only`) | | 800 | | | | | | |
-| ft960 | Weights-only INT8 | | 960 | | | | | | |
-| ft960 | FP16-stored weights (`export_fp16w`) | | 800 | | | | | | |
+| ft960 | Weights-only INT8 (`--method weights-only`) | | 800 | 0.342 | 0.530 | 0.210 | 0.312 | 0.503 | 425 / 694 |
+| ft960 | Weights-only INT8, NMS IoU 0.6 | | 800 | 0.342 | 0.541 | 0.212 | 0.313 | 0.501 | 465 / 715 |
+| ft960 | Weights-only INT8, NMS IoU 0.5 | | 800 | 0.339 | 0.545 | 0.211 | 0.308 | 0.498 | 457 / 733 |
+| ft960 | Weights-only INT8 | | 960 | 0.346 | 0.538 | 0.213 | 0.306 | 0.519 | 613 / 981 |
+| ft960 | FP16-stored weights (`export_fp16w`) | | 800 | 0.343 | 0.532 | 0.211 | 0.314 | 0.504 | 448 / 714 |
 
 **Findings:**
 - **INT8 lost 7.5 points (21%)** on the fine-tuned model, although it matched FP32 on COCO128. Every class dropped.
@@ -66,6 +68,10 @@ boxes), 960 px, 9 h on 2x T4 (19 epochs, batch 32, SGD lr0 0.01, cosine). COCO v
   - Bug found while building it: INT32 bias scale max/(2^31-1) overflowed in float32 and flipped the sign of
     each layer's largest bias (mAP 0.013). The scale is now max/2^24.
 - **Image size:** 800 matches 960 for INT8 and is 30% faster; 1120 is worse.
+- **Notebook 05 result:** weights-only INT8 recovers the loss: 0.342 at 800 px vs 0.273 for full INT8 and 0.347
+  for FP32 at 960. FP16 weights are no better (0.343) and lose INT8 status. NMS IoU: 0.6 and 0.7 tie
+  (0.3419 vs 0.3416, noise); 0.5 is lower on mAP50-95 (0.339) but higher on mAP50. 960 px adds 0.004 but its
+  p95 latency on Kaggle's CPU is 981 ms, too close to the ~1 s limit.
 
 ## 3. Leaderboard
 
