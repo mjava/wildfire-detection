@@ -26,14 +26,22 @@ MAX_CANDIDATES = 30000
 THREADS = 2       # each scoring process is pinned to 2 cores
 
 
-def load_model(model_path: str):
+def _session(model_path: str, fold_dequantize: bool = False):
     so = ort.SessionOptions()
     so.intra_op_num_threads = THREADS
     so.inter_op_num_threads = 1
     so.graph_optimization_level = ort.GraphOptimizationLevel.ORT_ENABLE_ALL
-    sess = ort.InferenceSession(model_path, so, providers=["CPUExecutionProvider"])
+    if fold_dequantize:  # weights-only INT8: dequantize the weights once at load, then run in FP32
+        so.add_session_config_entry("session.disable_quant_qdq", "1")
+    return ort.InferenceSession(model_path, so, providers=["CPUExecutionProvider"])
+
+
+def load_model(model_path: str):
+    sess = _session(model_path)
     meta = sess.get_modelmeta().custom_metadata_map
     cfg = json.loads(meta["wfd"]) if "wfd" in meta else {}
+    if cfg.get("quant", {}).get("method") == "weights-only":
+        sess = _session(model_path, fold_dequantize=True)
     return {
         "sess": sess,
         "input": sess.get_inputs()[0].name,

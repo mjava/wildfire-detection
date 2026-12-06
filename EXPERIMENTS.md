@@ -47,8 +47,9 @@ boxes), 960 px, 9 h on 2x T4 (19 epochs, batch 32, SGD lr0 0.01, cosine). COCO v
 | ft960 | INT8 QDQ, MinMax, 500 calib | 2,812,180 | 960 | 0.273 | 0.445 | 0.157 | 0.216 | 0.444 | 434 / 727 |
 | ft960 | INT8 | 2,812,180 | 800 | 0.274 | 0.448 | 0.159 | 0.229 | 0.434 | 308 / 524 |
 | ft960 | INT8 | 2,812,180 | 1120 | 0.256 | 0.426 | 0.145 | 0.184 | 0.438 | 580 / 944 |
+| ft960 | Weights-only INT8 (`--method weights-only`) | | 800 | | | | | | |
+| ft960 | Weights-only INT8 | | 960 | | | | | | |
 | ft960 | FP16-stored weights (`export_fp16w`) | | 800 | | | | | | |
-| ft960 | FP16-stored weights | | 960 | | | | | | |
 
 **Findings:**
 - **INT8 lost 7.5 points (21%)** on the fine-tuned model, although it matched FP32 on COCO128. Every class dropped.
@@ -57,10 +58,17 @@ boxes), 960 px, 9 h on 2x T4 (19 epochs, batch 32, SGD lr0 0.01, cosine). COCO v
   the session loads. On COCO128 (YOLO11n, 3 classes scored): FP32 0.2979, FP16 weights 0.2995, INT8 0.2983;
   file 5.27 MB; same speed as FP32 (constant-folded casts). Verified in the scoring image (ORT 1.29): same
   speed as FP32, top scores within 0.005.
+- **Weights-only INT8** (`export_int8 --method weights-only`): per-channel symmetric INT8 weights and INT32
+  biases, each followed by DequantizeLinear; activations stay FP32. The scorer counts INT8 by weights
+  ("100.0% of weights INT8. Counted as an INT8 model"), so this keeps INT8 status. On COCO128: 0.2988 mAP
+  (FP32 0.2979), 2.72 MB. predict.py sets `session.disable_quant_qdq` for these models so ONNX Runtime folds
+  the dequantization at load: same speed as FP32 (35.2 vs 35.0 ms); without it, 35% slower.
+  - Bug found while building it: INT32 bias scale max/(2^31-1) overflowed in float32 and flipped the sign of
+    each layer's largest bias (mAP 0.013). The scale is now max/2^24.
 - **Image size:** 800 matches 960 for INT8 and is 30% faster; 1120 is worse.
 
 ## 3. Leaderboard
 
 | Date | File | Local mAP50-95 | Public LB |
 |---|---|---|---|
-| | submission_ft960.zip (INT8, 960) | 0.273 | |
+| 2026-12-06 | submission_ft960.zip (full INT8, 960) | 0.273 | 0.3176 |

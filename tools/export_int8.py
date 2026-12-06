@@ -136,6 +136,57 @@ def quantize(fp32: str, out: str, calib_paths: list[str], imgsz: int, method: st
     onnx.save(m, out)
 
 
+def quantize_weights_only(fp32: str, out: str, meta: dict):
+    """INT8 weights, FP32 activations: each Conv/Gemm/MatMul weight -> per-channel symmetric INT8 +
+    DequantizeLinear; its bias -> INT32 + DequantizeLinear (near-exact). Activations are not quantized,
+    so accuracy stays close to FP32 while every weight is still stored as INT8 (same size as full INT8)."""
+    from onnx import TensorProto, helper, numpy_helper
+
+    m = onnx.load(fp32)
+    g = m.graph
+    inits = {i.name: i for i in g.initializer}
+    drop, new_inits, dq_nodes = set(), [], []
+    for n in g.node:
+        if n.op_type not in ("Conv", "ConvTranspose", "Gemm", "MatMul"):
+            continue
+        for slot, name in list(enumerate(n.input))[1:3]:
+            if name not in inits or name in drop or inits[name].data_type != TensorProto.FLOAT:
+                continue
+            w = numpy_helper.to_array(inits[name]).astype(np.float32)
+            if slot == 1 and w.ndim >= 2:  # weight: per output channel (axis 0; axis 1 for ConvTranspose)
+                axis = 1 if n.op_type == "ConvTranspose" else 0
+                red = tuple(i for i in range(w.ndim) if i != axis)
+                scale = np.maximum(np.abs(w).max(axis=red), 1e-12) / 127.0
+                shp = [1] * w.ndim
+                shp[axis] = -1
+                q = np.clip(np.round(w / scale.reshape(shp)), -127, 127).astype(np.int8)
+                zp = np.zeros_like(scale, dtype=np.int8)
+                attrs = {"axis": axis}
+            elif slot == 2 and w.ndim == 1:  # bias: INT32, per-tensor scale (relative error ~6e-8)
+                # 2**24 keeps every value exactly representable in float64/float32 (2**31 would overflow)
+                scale = np.array(max(float(np.abs(w).max()), 1e-12) / 2**24, dtype=np.float32)
+                q = np.round(w.astype(np.float64) / np.float64(scale)).astype(np.int32)
+                zp = np.array(0, dtype=np.int32)
+                attrs = {}
+            else:
+                continue
+            drop.add(name)
+            qn = name + "__q"
+            new_inits += [numpy_helper.from_array(q, qn), numpy_helper.from_array(scale.astype(np.float32), qn + "_s"),
+                          numpy_helper.from_array(zp, qn + "_z")]
+            dq_nodes.append(helper.make_node("DequantizeLinear", [qn, qn + "_s", qn + "_z"], [name], **attrs))
+    keep = [i for i in g.initializer if i.name not in drop]
+    del g.initializer[:]
+    g.initializer.extend(keep + new_inits)
+    nodes = dq_nodes + list(g.node)
+    del g.node[:]
+    g.node.extend(nodes)
+    m = compact(m)
+    set_meta(m, {**meta, "quant": {"method": "weights-only"}})
+    onnx.checker.check_model(m)
+    onnx.save(m, out)
+
+
 def compact(model: onnx.ModelProto) -> onnx.ModelProto:
     """Shrink graph overhead (long tensor/node names, value_info, doc strings) -- frees ~0.5 MB."""
     g = model.graph
@@ -176,8 +227,10 @@ def check_int8(path: str) -> dict:
             src = produced.get(w)
             if w in inits and inits[w].data_type == onnx.TensorProto.FLOAT:
                 float_weights.append(n.name)
-            elif src is not None and src.op_type != "DequantizeLinear":
-                float_weights.append(n.name)
+            elif src is not None and src.op_type not in ("DequantizeLinear",) and all(
+                    x in inits and inits[x].data_type == onnx.TensorProto.FLOAT for x in src.input if x):
+                float_weights.append(n.name)  # e.g. Cast/Identity of a float initializer
+            # otherwise input[1] is an activation (e.g. attention MatMul), not a weight
     size = os.path.getsize(path)
     rep = {"file": path, "bytes": size, "mb": round(size / 1e6, 3), "under_limit": size < SIZE_LIMIT,
            "initializer_elements_by_dtype": dtypes, "float_weight_layers": float_weights}
@@ -190,9 +243,10 @@ def main():
     ap.add_argument("--weights", required=True)
     ap.add_argument("--out", default="model_int8.onnx")
     ap.add_argument("--imgsz", type=int, default=640)
-    ap.add_argument("--calib-dir", required=True, help="directory of representative training images")
+    ap.add_argument("--calib-dir", default=None, help="directory of representative training images (not for weights-only)")
     ap.add_argument("--n-calib", type=int, default=500)
-    ap.add_argument("--method", default="minmax", choices=["minmax", "entropy", "percentile"])
+    ap.add_argument("--method", default="minmax", choices=["minmax", "entropy", "percentile", "weights-only"],
+                    help="weights-only: INT8 weights, FP32 activations (no calibration; near-FP32 accuracy)")
     ap.add_argument("--names", default="Fire,Smoke,Ground vehicle", help="display names, in class-id order")
     ap.add_argument("--keep-fp32", action="store_true")
     ap.add_argument("--seed", type=int, default=0)
@@ -203,11 +257,16 @@ def main():
     meta = export_fp32(a.weights, fp32, a.imgsz, names)
     if names and len(names) != len(meta["names"]):
         raise SystemExit(f"--names has {len(names)} entries but model has a different class count")
-    paths = list_images(a.calib_dir)
-    random.Random(a.seed).shuffle(paths)
-    paths = paths[: a.n_calib]
-    print(f"Calibrating on {len(paths)} images with {a.method} ...")
-    quantize(fp32, a.out, paths, a.imgsz, a.method, meta)
+    if a.method == "weights-only":
+        quantize_weights_only(fp32, a.out, meta)
+    else:
+        if not a.calib_dir:
+            raise SystemExit("--calib-dir is required for calibrated INT8")
+        paths = list_images(a.calib_dir)
+        random.Random(a.seed).shuffle(paths)
+        paths = paths[: a.n_calib]
+        print(f"Calibrating on {len(paths)} images with {a.method} ...")
+        quantize(fp32, a.out, paths, a.imgsz, a.method, meta)
     rep = check_int8(a.out)
     if not a.keep_fp32:
         os.remove(fp32)

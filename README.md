@@ -24,10 +24,10 @@ See [EXPERIMENTS.md](EXPERIMENTS.md) for results.
 | `tools/pseudo_label_vehicle.py` | Adds car/bus/truck boxes to public fire/smoke images using YOLO11x (inference only) |
 | `tools/train.py` | Ultralytics training wrapper (time-boxed) |
 | `tools/export_fp16w.py` | `.pt` → ONNX with FP16-stored weights (cast to FP32 at load): about FP32 accuracy at ~5.2 MB |
-| `tools/export_int8.py` | `.pt` → ONNX with raw head outputs → INT8 QDQ ONNX; checks size and that every weight is INT8 |
+| `tools/export_int8.py` | `.pt` → ONNX with raw head outputs → INT8 (calibrated QDQ, or `--method weights-only`: INT8 weights, FP32 activations); checks size and that every weight is INT8 |
 | `tools/evaluate.py` | Scores the model the way the server does: `predict.py`, pycocotools, top 100 detections, latency on 2 threads |
 | `tools/make_submission.py` | Builds the zip (`predict.py` + model at the zip root), checks total size, runs a smoke test |
-| `kaggle/01–05_*.ipynb` | Public data → pretraining → organizer data → fine-tune and package → FP16 re-export |
+| `kaggle/01–05_*.ipynb` | Public data → pretraining → organizer data → fine-tune and package → re-export |
 
 ## Reproduce (Kaggle)
 
@@ -36,8 +36,8 @@ See [EXPERIMENTS.md](EXPERIMENTS.md) for results.
 3. `03_org_data`: CPU notebook. Imports the organizer data (15% holdout) and the public replay.
 4. `04_finetune`: T4 x2 (both GPUs; x1 also works). Trains at 960 from notebook 02's checkpoint, or from COCO YOLO11n when it isn't attached.
    Then exports INT8, evaluates on the holdout and writes `submission_<name>.zip`.
-5. `05_fp16_export`: CPU notebook. Re-exports notebook 04's checkpoint with FP16-stored weights at 800 and 960 px,
-   evaluates both and writes `submission_fp16w_<size>.zip` (INT8 lost 7.5 mAP on ft960; this keeps FP32 accuracy).
+5. `05_reexport`: CPU notebook. Re-exports notebook 04's checkpoint as weights-only INT8 (800, 960 px) and FP16 weights (800),
+   evaluates each and writes `submission_<variant>_<size>.zip` (full INT8 lost 7.5 mAP on ft960).
 
 Training, export and quantization use the scoring image's library versions (`requirements.txt`).
 `tools/test_in_docker.sh submission.zip val/images --map` runs a submission inside `najafabadiah/wildfire-eval:1`
