@@ -33,7 +33,7 @@ See [EXPERIMENTS.md](EXPERIMENTS.md) for results.
 1. `01_data_prep`: CPU notebook. Builds the public dataset.
 2. `02_pretrain` (optional): T4. Adds vehicle pseudo-labels and pretrains YOLO11n at 640 on public data only.
 3. `03_org_data`: CPU notebook. Imports the organizer data (15% holdout) and the public replay.
-4. `04_finetune`: T4. Trains at 960 from notebook 02's checkpoint, or from COCO YOLO11n when it isn't attached.
+4. `04_finetune`: T4 x2 (both GPUs; x1 also works). Trains at 960 from notebook 02's checkpoint, or from COCO YOLO11n when it isn't attached.
    Then exports INT8, evaluates on the holdout and writes `submission_<name>.zip`.
 
 Training, export and quantization use the scoring image's library versions (`requirements.txt`).
