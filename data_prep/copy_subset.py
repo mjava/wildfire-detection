@@ -11,6 +11,7 @@ import argparse
 import json
 import shutil
 import zlib
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 from PIL import Image
@@ -39,8 +40,7 @@ def main():
         for pre in a.prefixes.split(","):
             imgs = sorted((src / "images" / split).glob(f"{pre}_*.jpg"))
             imgs = even_sample(imgs, a.max_train if split == "train" else a.max_val)
-            n_gray = 0
-            for ip in imgs:
+            def one(ip, split=split):
                 lp = src / "labels" / split / (ip.stem + ".txt")
                 lines = lp.read_text().splitlines() if lp.exists() else []
                 lines = [l for l in lines if l.strip() and l.split()[0] not in drop]
@@ -48,9 +48,12 @@ def main():
                 dst = out / "images" / split / ip.name
                 if split == "train" and a.gray_frac and (zlib.crc32(ip.stem.encode()) % 1000) < a.gray_frac * 1000:
                     Image.open(ip).convert("L").convert("RGB").save(dst, quality=92)
-                    n_gray += 1
-                else:
-                    shutil.copy(ip, dst)
+                    return 1
+                shutil.copyfile(ip, dst)
+                return 0
+
+            with ThreadPoolExecutor(32) as ex:  # input mounts are latency-bound: read in parallel
+                n_gray = sum(ex.map(one, imgs))
             rep[f"{split}/{pre}"] = {"images": len(imgs), "grayscale": n_gray}
     (out / "sources").mkdir(exist_ok=True)
     (out / "sources" / "replay.json").write_text(json.dumps(rep, indent=2))
