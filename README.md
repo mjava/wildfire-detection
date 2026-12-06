@@ -34,8 +34,8 @@ See [EXPERIMENTS.md](EXPERIMENTS.md) for results.
 1. `01_data_prep`: CPU notebook. Builds the public dataset.
 2. `02_pretrain` (optional): T4. Adds vehicle pseudo-labels and pretrains YOLO11n at 640 on public data only.
 3. `03_org_data`: CPU notebook. Imports the organizer data (15% holdout) and the public replay.
-4. `04_finetune`: T4 x2 (both GPUs; x1 also works). Trains at 960 from notebook 02's checkpoint, or from COCO YOLO11n when it isn't attached.
-   Then exports INT8, evaluates on the holdout and writes `submission_<name>.zip`.
+4. `04_finetune`: T4 x2 (both GPUs; x1 also works). Run 1 (`ft960`): COCO YOLO11n, 960 px. Run 2 (`ft640`, the current default): continues from `ft960_best.pt` at 640 px.
+   Then exports weights-only INT8, scores two sizes and three NMS IoU thresholds, and packages the best.
 5. `05_reexport`: CPU notebook. Re-exports notebook 04's checkpoint as weights-only INT8 (800, 960 px) and FP16 weights (800),
    evaluates each and writes `submission_<variant>_<size>.zip` (full INT8 lost 7.5 mAP on ft960).
 
