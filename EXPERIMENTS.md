@@ -78,3 +78,9 @@ boxes), 960 px, 9 h on 2x T4 (19 epochs, batch 32, SGD lr0 0.01, cosine). COCO v
 | Date | File | Local mAP50-95 | Public LB |
 |---|---|---|---|
 | 2026-12-06 | submission_ft960.zip (full INT8, 960) | 0.273 | 0.3176 |
+| 2026-12-06 | submission_w8_800.zip (weights-only INT8, 800) | 0.342 | 0.4183 |
+
+Server for the w8_800 submission: 2,710,164 bytes, "100.0% of weights INT8. Counted as an INT8 model.",
+5,002 test images in 160 s with 4 workers, median 109.1 ms/image (Kaggle CPU: 425 ms), 276,267 detections.
+The server is about 4x faster than Kaggle's CPU, so larger inference sizes fit easily in the ~1 s and 28 min limits.
+Organizer reference (Bayes Studio): 0.4623 mAP50-95, 0.6848 mAP50, 2.74 MB, 126.6 ms/image, 99.6% INT8 weights.
