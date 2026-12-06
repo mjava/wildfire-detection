@@ -34,9 +34,33 @@ still used as the initialization, because its fire/smoke features carry over and
 
 ## 2. Fine-tuning on organizer data
 
-Scored on the 15% organizer holdout with `tools/evaluate.py` (predict.py, top 100 per image, pycocotools).
+Scored on the organizer validation split (6,000 images, near-duplicates of train removed) with
+`tools/evaluate.py`: predict.py, top 100 per image, pycocotools; latency on Kaggle CPU, 4 processes x 2 threads.
 
-| Run | Init | Data | imgsz | INT8 mAP | Fire | Smoke | Vehicle | ms/img (2 thr) | Public LB |
+Run ft960 (2026-12-06): COCO YOLO11n init, organizer 100k + D-Fire 8k + Pyro-SDIS 8k (+2,347 pseudo-vehicle
+boxes), 960 px, 9 h on 2x T4 (19 epochs, batch 32, SGD lr0 0.01, cosine). COCO vehicles were not added
+(download throttled, HTTP 503). Ultralytics val mAP50-95 at the last epoch: 0.355 (still rising slowly).
+
+| Model file | Format | Size (bytes) | imgsz | mAP50-95 | mAP50 | Fire | Smoke | Vehicle | median / p95 ms |
 |---|---|---|---|---|---|---|---|---|---|
-| baseline | pre640 (no fine-tune) | — | 640 | | | | — | | |
-| ft960 | pre640 | org + replay + COCO vehicles + pseudo-vehicles | 960 | | | | | | |
+| ft960 | FP32 ONNX (over size limit) | 10,970,502 | 960 | 0.347 | 0.539 | 0.213 | 0.308 | 0.520 | 502 / 783 |
+| ft960 | INT8 QDQ, MinMax, 500 calib | 2,812,180 | 960 | 0.273 | 0.445 | 0.157 | 0.216 | 0.444 | 434 / 727 |
+| ft960 | INT8 | 2,812,180 | 800 | 0.274 | 0.448 | 0.159 | 0.229 | 0.434 | 308 / 524 |
+| ft960 | INT8 | 2,812,180 | 1120 | 0.256 | 0.426 | 0.145 | 0.184 | 0.438 | 580 / 944 |
+| ft960 | FP16-stored weights (`export_fp16w`) | | 800 | | | | | | |
+| ft960 | FP16-stored weights | | 960 | | | | | | |
+
+**Findings:**
+- **INT8 lost 7.5 points (21%)** on the fine-tuned model, although it matched FP32 on COCO128. Every class dropped.
+  INT8 is also barely faster than FP32 on this CPU (434 vs 502 ms).
+- **FP16-stored weights** (`tools/export_fp16w.py`): float weights are stored as FP16 and cast back to FP32 when
+  the session loads. On COCO128 (YOLO11n, 3 classes scored): FP32 0.2979, FP16 weights 0.2995, INT8 0.2983;
+  file 5.27 MB; same speed as FP32 (constant-folded casts). Verified in the scoring image (ORT 1.29): same
+  speed as FP32, top scores within 0.005.
+- **Image size:** 800 matches 960 for INT8 and is 30% faster; 1120 is worse.
+
+## 3. Leaderboard
+
+| Date | File | Local mAP50-95 | Public LB |
+|---|---|---|---|
+| | submission_ft960.zip (INT8, 960) | 0.273 | |
