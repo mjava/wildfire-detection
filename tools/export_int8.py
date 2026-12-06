@@ -248,6 +248,7 @@ def main():
     ap.add_argument("--method", default="minmax", choices=["minmax", "entropy", "percentile", "weights-only"],
                     help="weights-only: INT8 weights, FP32 activations (no calibration; near-FP32 accuracy)")
     ap.add_argument("--names", default="Fire,Smoke,Ground vehicle", help="display names, in class-id order")
+    ap.add_argument("--iou", type=float, default=None, help="NMS IoU threshold stored in the model (predict.py default 0.7)")
     ap.add_argument("--keep-fp32", action="store_true")
     ap.add_argument("--seed", type=int, default=0)
     a = ap.parse_args()
@@ -255,6 +256,8 @@ def main():
     names = a.names.split(",") if a.names else None
     fp32 = str(Path(a.out).with_name(Path(a.out).stem + "_fp32.onnx"))
     meta = export_fp32(a.weights, fp32, a.imgsz, names)
+    if a.iou:
+        meta["iou"] = a.iou
     if names and len(names) != len(meta["names"]):
         raise SystemExit(f"--names has {len(names)} entries but model has a different class count")
     if a.method == "weights-only":

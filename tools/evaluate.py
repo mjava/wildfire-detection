@@ -51,10 +51,12 @@ def build_gt(paths: list[Path]):
     return {"images": images, "annotations": anns, "categories": cats}
 
 
-def _init(model_path, imgsz):
+def _init(model_path, imgsz, iou=None):
     global _M
     if imgsz:
         os.environ["WFD_IMGSZ"] = str(imgsz)
+    if iou:
+        os.environ["WFD_IOU"] = str(iou)
     _M = P.load_model(model_path)
 
 
@@ -70,13 +72,13 @@ def _run(args):
                  "score": d["score"]} for d in dets]
 
 
-def evaluate(model, images_dir, imgsz=None, max_images=None, procs=4, out_json=None):
+def evaluate(model, images_dir, imgsz=None, max_images=None, procs=4, out_json=None, iou=None):
     paths = sorted(p for p in Path(images_dir).rglob("*") if p.suffix.lower() in IMG_EXTS)
     if max_images:
         paths = paths[:: max(1, len(paths) // max_images)][:max_images]
     gt = build_gt(paths)
     dets, times = [], []
-    with ProcessPoolExecutor(procs, initializer=_init, initargs=(model, imgsz)) as ex:
+    with ProcessPoolExecutor(procs, initializer=_init, initargs=(model, imgsz, iou)) as ex:
         for dt, d in ex.map(_run, enumerate(paths, 1), chunksize=8):
             times.append(dt)
             dets.extend(d)
@@ -85,7 +87,7 @@ def evaluate(model, images_dir, imgsz=None, max_images=None, procs=4, out_json=N
         cg = COCO()
         cg.dataset = gt
         cg.createIndex()
-    res = {"model": str(model), "model_bytes": os.path.getsize(model), "imgsz": imgsz or "from model",
+    res = {"model": str(model), "model_bytes": os.path.getsize(model), "imgsz": imgsz or "from model", "nms_iou": iou or "from model",
            "n_images": len(paths), "median_ms_2threads": round(1000 * times[len(times) // 2], 1) if times else None,
            "p95_ms_2threads": round(1000 * times[int(len(times) * 0.95)], 1) if times else None}
     if not dets:
@@ -119,11 +121,12 @@ def main():
     ap.add_argument("--model", required=True)
     ap.add_argument("--images", required=True, help="e.g. data/org/images/val")
     ap.add_argument("--imgsz", type=int, default=None, help="override the size stored in the model")
+    ap.add_argument("--iou", type=float, default=None, help="override the NMS IoU threshold")
     ap.add_argument("--max-images", type=int, default=None)
     ap.add_argument("--procs", type=int, default=4, help="parallel processes (each uses 2 threads)")
     ap.add_argument("--out-json", default=None)
     a = ap.parse_args()
-    evaluate(a.model, a.images, a.imgsz, a.max_images, a.procs, a.out_json)
+    evaluate(a.model, a.images, a.imgsz, a.max_images, a.procs, a.out_json, a.iou)
 
 
 if __name__ == "__main__":

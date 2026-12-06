@@ -50,6 +50,7 @@ def load_model(model_path: str):
         "reg_max": cfg.get("reg_max", 16),
         "strides": cfg.get("strides", [8.0, 16.0, 32.0]),
         "imgsz": int(os.environ.get("WFD_IMGSZ", cfg.get("imgsz", 640))),
+        "iou": float(os.environ.get("WFD_IOU", cfg.get("iou", IOU))),
     }
 
 
@@ -122,7 +123,7 @@ def predict_arrays(model, image):
         top_k = np.argpartition(-sc, MAX_CANDIDATES)[:MAX_CANDIDATES]
         ai, ci, sc = ai[top_k], ci[top_k], sc[top_k]
     b = boxes[ai]
-    keep = nms(b + ci[:, None].astype(np.float32) * 8192.0, sc, IOU)  # class-aware via offset
+    keep = nms(b + ci[:, None].astype(np.float32) * 8192.0, sc, model.get("iou", IOU))  # class-aware via offset
     b, sc, ci = b[keep], sc[keep], ci[keep]
     b[:, [0, 2]] = ((b[:, [0, 2]] - left) / r).clip(0, w)
     b[:, [1, 3]] = ((b[:, [1, 3]] - top) / r).clip(0, h)
