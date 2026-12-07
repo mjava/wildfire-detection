@@ -39,6 +39,7 @@ See [EXPERIMENTS.md](EXPERIMENTS.md) for results.
    `03b_pack_upload` (CPU): packs a bigger organizer upload (e.g. the 170k subset) into one zip; a Kaggle dataset of
    many files copies at ~25 files/s, one zip extracts at ~330 files/s. `03c_split_pack` (CPU) splits that zip into ~2 GB
    `.bin` pieces: a GPU session stays queued with one 13 GB input file, and Kaggle unpacks a `.zip` made into a dataset.
+   `03d_labels_pack` (CPU) packs only the labels into one small file, so notebook 04 copies just the images (~2 h).
 4. `04_finetune`: T4 x2 (both GPUs; x1 also works). Run 1 (`ft960`): COCO YOLO11n, 960 px. Run 2 (`ft640`, the current default): continues from `ft960_best.pt` at 640 px.
    Then exports weights-only INT8, scores three sizes and three NMS IoU thresholds, and packages the best.
 5. `05_reexport`: CPU notebook. Re-exports notebook 04's checkpoint as weights-only INT8 (800, 960 px) and FP16 weights (800),
