@@ -47,6 +47,7 @@ See [EXPERIMENTS.md](EXPERIMENTS.md) for results.
    evaluates each and writes `submission_<variant>_<size>.zip` (full INT8 lost 7.5 mAP on ft960).
 6. `06_tta`: CPU notebook. Scores flip TTA, Soft-NMS and inference sizes, and packages the best.
 7. `07_demo_images`: CPU notebook. Draws the model's boxes next to the ground truth on sample validation images (for the demo).
+8. `08_ensemble`: CPU notebook. Scores run 1 + run 2 ensembles (weighted box fusion) and weight averages, and packages the best.
 
 Training, export and quantization use the scoring image's library versions (`requirements.txt`).
 `tools/test_in_docker.sh submission.zip val/images --map` runs a submission inside `najafabadiah/wildfire-eval:1`
