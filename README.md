@@ -28,6 +28,7 @@ See [EXPERIMENTS.md](EXPERIMENTS.md) for results.
 | `tools/export_int8.py` | `.pt` → ONNX with raw head outputs → INT8 (calibrated QDQ, or `--method weights-only`: INT8 weights, FP32 activations); checks size and that every weight is INT8 |
 | `tools/evaluate.py` | Scores the model the way the server does: `predict.py`, pycocotools, top 100 detections, latency on 2 threads |
 | `tools/set_options.py` | Changes the settings stored in a model (inference size, NMS IoU, TTA) without re-exporting |
+| `tools/soup.py` | Averages the weights of two checkpoints of the same model (run 1 and run 2) into one |
 | `tools/make_submission.py` | Builds the zip (`predict.py` + model at the zip root), checks total size, runs a smoke test |
 | `kaggle/01–06_*.ipynb` | Public data → pretraining → organizer data → fine-tune and package → re-export → TTA test |
 

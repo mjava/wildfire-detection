@@ -113,6 +113,22 @@ boxes), 960 px, 9 h on 2x T4 (19 epochs, batch 32, SGD lr0 0.01, cosine). COCO v
   kept standard NMS. 1120 px is worse overall: Smoke drops 4.6 points (possibly because large plumes no longer fit the deepest feature level)
   while vehicles gain 0.8. 960 px + flip + standard NMS stays the submission.
 
+Run ft640 (2026-12-07, run 2): continues from ft960_best.pt, 170k organizer train images (notebook 03b pack, no
+public replay), 640 px, 9 h on 2x T4 (batch 64, SGD lr0 0.004). Scored by notebook 04 on **the pack's own val
+split**, which is not the split above, so these numbers are not directly comparable with ft960:
+
+| Model file | imgsz | NMS IoU | mAP50-95 | mAP50 | Fire | Smoke | Vehicle | median / p95 ms |
+|---|---|---|---|---|---|---|---|---|
+| ft640 weights-only INT8 | 640 | 0.7 | **0.3650** | 0.5589 | 0.2294 | 0.3614 | 0.5041 | 207 / 374 |
+| ft640 weights-only INT8 | 640 | 0.6 | 0.3642 | 0.5679 | 0.2303 | 0.3602 | 0.5022 | 211 / 380 |
+| ft640 weights-only INT8 | 640 | 0.5 | 0.3607 | 0.5707 | 0.2289 | 0.3547 | 0.4987 | 218 / 374 |
+| ft640 weights-only INT8 | 800 | 0.7 | 0.3553 | 0.5587 | 0.2311 | 0.3128 | 0.5220 | 331 / 536 |
+| ft640 weights-only INT8 | 960 | 0.7 | 0.3396 | 0.5532 | 0.2240 | 0.2697 | 0.5253 | 486 / 771 |
+
+Smoke falls sharply with inference size (36.1 → 31.3 → 27.0) while vehicles gain: the model now prefers its
+training size. Notebook 06 rescoring on notebook 03's split (with flip, 576/640/704, and run 1 + run 2 weight
+averages from `tools/soup.py`) is pending.
+
 ## 3. Leaderboard
 
 | Date | File | Local mAP50-95 | Public LB |
