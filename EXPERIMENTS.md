@@ -126,8 +126,23 @@ split**, which is not the split above, so these numbers are not directly compara
 | ft640 weights-only INT8 | 960 | 0.7 | 0.3396 | 0.5532 | 0.2240 | 0.2697 | 0.5253 | 486 / 771 |
 
 Smoke falls sharply with inference size (36.1 → 31.3 → 27.0) while vehicles gain: the model now prefers its
-training size. Notebook 06 rescoring on notebook 03's split (with flip, 576/640/704, and run 1 + run 2 weight
-averages from `tools/soup.py`) is pending.
+training size. Notebook 06 rescored run 2 on notebook 03's split and got exactly the same numbers for 640 (0.3650,
+same per class), so the pack's val split is the same 6,000 images and the table above is comparable with ft960.
+
+Notebook 06, third run (ft640 weights-only INT8, wildfire validation):
+
+| Variant | mAP50-95 | mAP50 | Fire | Smoke | Vehicle | median / p95 ms (Kaggle CPU) |
+|---|---|---|---|---|---|---|
+| ft640, 640, flip | **0.3700** | 0.5630 | 0.2325 | 0.3652 | 0.5122 | 549 / 918 |
+| ft640, 704, flip | 0.3693 | 0.5651 | 0.2368 | 0.3503 | 0.5208 | 644 / 1018 |
+| ft640, 640, no TTA (LB 0.4464) | 0.3650 | 0.5589 | 0.2294 | 0.3614 | 0.5041 | 271 / 469 |
+| ft640, 576, flip | 0.3648 | 0.5573 | 0.2329 | 0.3635 | 0.4981 | 441 / 780 |
+| soup70 (30% ft960 + 70% ft640), 640, flip | 0.3390 | 0.5203 | 0.2105 | 0.3217 | 0.4849 | 531 / 888 |
+| soup50, 640, flip | 0.3302 | 0.5081 | 0.2036 | 0.3102 | 0.4768 | 530 / 885 |
+
+Flip adds +0.005 (as for ft960). 640 stays the best size. **Weight averaging hurts** (-3 to -4 points): after 9 h
+at a different resolution and on different data, run 2 has moved too far from run 1 for their weights to average
+well. Run 2 is +0.015 over run 1 locally (0.365 vs 0.350) and +0.016 on the leaderboard (0.4464 vs 0.4302).
 
 **Ensemble (`predict.py` WBF, `tools/merge_ensemble.py`):** the submission allows one model file, so the member
 graphs sit side by side in one ONNX (2 x ~2.7 MB = ~5.5 MB); each keeps its own size and TTA, and the boxes are
