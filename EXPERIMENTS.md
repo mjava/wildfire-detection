@@ -98,7 +98,20 @@ boxes), 960 px, 9 h on 2x T4 (19 epochs, batch 32, SGD lr0 0.01, cosine). COCO v
   that overlap a kept box by exp(-IoU^2 / sigma) instead of deleting them; boxes below 0.001 are dropped and the
   top 100 kept. On COCO128 with flip (YOLO11n w8, 3 classes): standard NMS 0.3069, sigma 0.3 0.3098, 0.5 0.3074,
   0.7 0.3021; mAP50 drops with every sigma (more near-duplicates in the top 100). Same speed in the scoring image
-  (median 145 vs 146 ms). Wildfire test: notebook 06, second run (960 + flip with sigma 0.2 / 0.3 / 0.5; 1120 + flip).
+  (median 145 vs 146 ms).
+- **Notebook 06, second run (ft960 weights-only INT8, wildfire validation):**
+
+  | Variant | mAP50-95 | mAP50 | Fire | Smoke | Vehicle | median / p95 ms (Kaggle CPU) |
+  |---|---|---|---|---|---|---|
+  | 960, flip, standard NMS (first run; LB 0.4302) | **0.3500** | 0.5406 | 0.2150 | 0.3097 | 0.5253 | 1429 / 2172 |
+  | 960, flip, Soft-NMS 0.3 | 0.3499 | 0.5536 | 0.2188 | 0.3084 | 0.5226 | 1484 / 2094 |
+  | 960, flip, Soft-NMS 0.5 | 0.3480 | 0.5416 | 0.2164 | 0.3060 | 0.5217 | 1472 / 2088 |
+  | 960, flip, Soft-NMS 0.2 | 0.3472 | 0.5542 | 0.2172 | 0.3053 | 0.5191 | 1471 / 2135 |
+  | 1120, flip, standard NMS | 0.3358 | 0.5293 | 0.2109 | 0.2637 | 0.5328 | 2004 / 2775 |
+
+  Soft-NMS ties standard NMS on mAP50-95 (0.3499 vs 0.3500) and raises mAP50 by 0.013, but the score is mAP50-95:
+  kept standard NMS. 1120 px is worse overall: Smoke drops 4.6 points (large plumes outgrow the receptive field)
+  while vehicles gain 0.8. 960 px + flip + standard NMS stays the submission.
 
 ## 3. Leaderboard
 
