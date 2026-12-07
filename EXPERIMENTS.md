@@ -78,7 +78,21 @@ boxes), 960 px, 9 h on 2x T4 (19 epochs, batch 32, SGD lr0 0.01, cosine). COCO v
   grid mirrors exactly because the letterboxed width is a multiple of every stride); `flip-nms` pools both box
   sets before NMS. On COCO128 (YOLO11n w8, 3 classes scored): none 0.2988, flip 0.3069 (+0.8), flip-nms 0.3080
   (+0.9, but mAP50 drops 1.1). Inference time doubles (106 → 218 ms locally; 95 ms median at 640 px in the
-  scoring image with 2 threads). Without TTA the output is identical to before. Wildfire result: notebook 06.
+  scoring image with 2 threads). Without TTA the output is identical to before.
+- **Notebook 06 (wildfire validation, ft960 weights-only INT8):**
+
+  | Variant | mAP50-95 | mAP50 | Fire | Smoke | Vehicle | median / p95 ms (Kaggle CPU) |
+  |---|---|---|---|---|---|---|
+  | 960, flip | **0.3500** | 0.5406 | 0.2150 | 0.3097 | 0.5253 | 1429 / 2172 |
+  | 800, flip | 0.3460 | 0.5331 | 0.2123 | 0.3164 | 0.5092 | 941 / 1467 |
+  | 960, no TTA | 0.3460 | 0.5377 | 0.2126 | 0.3061 | 0.5192 | 685 / 1039 |
+  | 800, flip-nms | 0.3433 | 0.5267 | 0.2094 | 0.3149 | 0.5054 | 953 / 1462 |
+  | 800, no TTA | 0.3416 | 0.5295 | 0.2102 | 0.3120 | 0.5025 | 480 / 761 |
+
+  Flip adds +0.004 at both sizes; 960 adds +0.004; together +0.008 over the submitted 800 px model. Pooling
+  with NMS (flip-nms) is worse than averaging per anchor. The server is ~4.4x faster than Kaggle's CPU
+  (109 vs 480 ms for w8_800), so 960 + flip should take ~325 ms median and ~500 ms p95 there, ~7 min for the
+  5,002 test images with 4 workers.
   (An earlier test in section 0 pooled flip and a 1.2× scale with NMS: -0.3 mAP50-95.)
 
 ## 3. Leaderboard
