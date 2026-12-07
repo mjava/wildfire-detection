@@ -29,6 +29,8 @@ See [EXPERIMENTS.md](EXPERIMENTS.md) for results.
 | `tools/evaluate.py` | Scores the model the way the server does: `predict.py`, pycocotools, top 100 detections, latency on 2 threads |
 | `tools/set_options.py` | Changes the settings stored in a model (inference size, NMS IoU, TTA) without re-exporting |
 | `tools/soup.py` | Averages the weights of two checkpoints of the same model (run 1 and run 2) into one |
+| `tools/merge_ensemble.py` | Puts several exported models into one ONNX file; predict.py runs each and fuses the boxes (WBF) |
+| `tools/ensemble_search.py` | Scores models and their WBF ensembles on validation, predicting with each model once |
 | `tools/make_submission.py` | Builds the zip (`predict.py` + model at the zip root), checks total size, runs a smoke test |
 | `kaggle/01–06_*.ipynb` | Public data → pretraining → organizer data → fine-tune and package → re-export → TTA test |
 

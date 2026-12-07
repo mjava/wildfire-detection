@@ -129,6 +129,13 @@ Smoke falls sharply with inference size (36.1 → 31.3 → 27.0) while vehicles 
 training size. Notebook 06 rescoring on notebook 03's split (with flip, 576/640/704, and run 1 + run 2 weight
 averages from `tools/soup.py`) is pending.
 
+**Ensemble (`predict.py` WBF, `tools/merge_ensemble.py`):** the submission allows one model file, so the member
+graphs sit side by side in one ONNX (2 x ~2.7 MB = ~5.5 MB); each keeps its own size and TTA, and the boxes are
+merged with weighted box fusion (per class, clusters at IoU > 0.55, score-weighted mean box, score scaled by how
+many members found it). COCO128 check (YOLO11n w8 at 640 + 800, both flip): 0.1700 / 0.1716 alone, 0.1899 fused
+(+1.8); WBF IoU 0.5 0.1877, 0.65 0.1812, 0.75 0.1799. Runs in the scoring image (128 images, median 271 ms locally).
+Single-model output is unchanged. Notebook 08 scores run 1 + run 2 fusions on the wildfire validation split: pending.
+
 ## 3. Leaderboard
 
 | Date | File | Local mAP50-95 | Public LB |

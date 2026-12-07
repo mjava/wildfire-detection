@@ -8,6 +8,8 @@ sigmoid and class-aware NMS run here in float -- they have no learned parameters
 Optional test-time augmentation (model metadata "tta" or env WFD_TTA): "flip" also runs the
 mirrored image and averages both predictions anchor by anchor; "flip-nms" pools both box sets
 before NMS.
+Optional ensemble (tools/merge_ensemble.py): one ONNX file holding several member graphs side by side, each
+with its own settings; every member predicts and the boxes are fused with weighted box fusion (WBF).
 Optional Soft-NMS (metadata "soft_nms_sigma" or env WFD_SOFT_NMS_SIGMA, e.g. 0.5): instead of deleting
 boxes that overlap a kept box, their scores decay by exp(-IoU^2 / sigma) (Gaussian Soft-NMS).
 
@@ -41,24 +43,37 @@ def _session(model_path: str, fold_dequantize: bool = False):
     return ort.InferenceSession(model_path, so, providers=["CPUExecutionProvider"])
 
 
+def _settings(sess, cfg, names, env=True):
+    e = os.environ.get if env else (lambda k, d=None: d)
+    return {
+        "sess": sess,
+        "input": cfg.get("input", sess.get_inputs()[0].name),
+        "outputs": cfg.get("outputs"),
+        "names": names,
+        "nl": cfg.get("nl", 3),
+        "reg_max": cfg.get("reg_max", 16),
+        "strides": cfg.get("strides", [8.0, 16.0, 32.0]),
+        "imgsz": int(e("WFD_IMGSZ", cfg.get("imgsz", 640))),
+        "iou": float(e("WFD_IOU", cfg.get("iou", IOU))),
+        "tta": e("WFD_TTA", cfg.get("tta", "")),
+        "soft_nms_sigma": float(e("WFD_SOFT_NMS_SIGMA", cfg.get("soft_nms_sigma", 0)) or 0),
+    }
+
+
 def load_model(model_path: str):
     sess = _session(model_path)
     meta = sess.get_modelmeta().custom_metadata_map
     cfg = json.loads(meta["wfd"]) if "wfd" in meta else {}
     if cfg.get("quant", {}).get("method") == "weights-only":
         sess = _session(model_path, fold_dequantize=True)
-    return {
-        "sess": sess,
-        "input": sess.get_inputs()[0].name,
-        "names": cfg.get("names", list(LABELS)),
-        "nl": cfg.get("nl", 3),
-        "reg_max": cfg.get("reg_max", 16),
-        "strides": cfg.get("strides", [8.0, 16.0, 32.0]),
-        "imgsz": int(os.environ.get("WFD_IMGSZ", cfg.get("imgsz", 640))),
-        "iou": float(os.environ.get("WFD_IOU", cfg.get("iou", IOU))),
-        "tta": os.environ.get("WFD_TTA", cfg.get("tta", "")),
-        "soft_nms_sigma": float(os.environ.get("WFD_SOFT_NMS_SIGMA", cfg.get("soft_nms_sigma", 0)) or 0),
-    }
+    names = cfg.get("names") or list(LABELS)
+    if "ensemble" not in cfg:
+        return _settings(sess, cfg, names)
+    members = [_settings(sess, c, names, env=False) for c in cfg["ensemble"]]
+    for m in members:  # a run must feed every graph input: the other members get a tiny dummy image
+        m["dummy"] = {o["input"]: np.zeros((1, 3, 32, 32), np.float32) for o in members if o is not m}
+        m["weight"] = float(next(c for c in cfg["ensemble"] if c["input"] == m["input"]).get("weight", 1.0))
+    return {"members": members, "names": names, "wbf_iou": float(os.environ.get("WFD_WBF_IOU", cfg.get("wbf_iou", 0.55)))}
 
 
 def letterbox(img, size, stride=32, color=114):
@@ -109,7 +124,7 @@ def decode(levels, strides):
     return np.concatenate(boxes), np.concatenate(scores)
 
 
-def nms(boxes, scores, iou_thr):
+def nms(boxes, scores, iou_thr, max_det=MAX_DET):
     order = scores.argsort()[::-1]
     x1, y1, x2, y2 = boxes.T
     areas = np.clip(x2 - x1, 0, None) * np.clip(y2 - y1, 0, None)
@@ -117,7 +132,7 @@ def nms(boxes, scores, iou_thr):
     while order.size:
         i = order[0]
         keep.append(i)
-        if len(keep) >= MAX_DET:
+        if len(keep) >= max_det:
             break
         rest = order[1:]
         iw = np.clip(np.minimum(x2[i], x2[rest]) - np.maximum(x1[i], x1[rest]), 0, None)
@@ -150,8 +165,58 @@ def soft_nms(boxes, scores, sigma):
     return np.asarray(keep, dtype=np.int64), np.asarray(kept, dtype=np.float32)
 
 
+def wbf(preds, weights, iou_thr, max_det=MAX_DET):
+    """Weighted box fusion of several models' boxes (each: boxes, scores, classes), per class.
+    Boxes are clustered greedily by score (IoU with the cluster's fused box > iou_thr); the fused box is the
+    score-weighted mean, its score the mean member score scaled down when fewer than all models found it."""
+    n = len(preds)
+    wsum = float(sum(weights))
+    B = np.concatenate([p[0] for p in preds]).astype(np.float32)
+    S = np.concatenate([p[1] * w for p, w in zip(preds, weights)]).astype(np.float32)
+    C = np.concatenate([p[2] for p in preds])
+    ob, osc, oc = [], [], []
+    for c in np.unique(C):
+        idx = np.nonzero(C == c)[0]
+        idx = idx[np.argsort(-S[idx], kind="stable")]
+        k = 0
+        fused = np.zeros((len(idx), 4), np.float32)
+        acc = np.zeros((len(idx), 4), np.float32)
+        ssum = np.zeros(len(idx), np.float32)
+        cnt = np.zeros(len(idx), np.int64)
+        for j in idx:
+            b, s = B[j], S[j]
+            m = -1
+            if k:
+                f = fused[:k]
+                iw = np.clip(np.minimum(f[:, 2], b[2]) - np.maximum(f[:, 0], b[0]), 0, None)
+                ih = np.clip(np.minimum(f[:, 3], b[3]) - np.maximum(f[:, 1], b[1]), 0, None)
+                inter = iw * ih
+                union = (f[:, 2] - f[:, 0]) * (f[:, 3] - f[:, 1]) + (b[2] - b[0]) * (b[3] - b[1]) - inter
+                iou = inter / (union + 1e-9)
+                best = int(iou.argmax())
+                if iou[best] > iou_thr:
+                    m = best
+            if m < 0:
+                m, k = k, k + 1
+            acc[m] += b * s
+            ssum[m] += s
+            cnt[m] += 1
+            fused[m] = acc[m] / max(ssum[m], 1e-12)
+        ob.append(fused[:k])
+        osc.append(ssum[:k] / cnt[:k] * np.minimum(cnt[:k], n) / wsum)
+        oc.append(np.full(k, c, C.dtype))
+    if not ob:
+        return np.zeros((0, 4), np.float32), np.zeros(0, np.float32), np.zeros(0, np.int64)
+    b, s, c = np.concatenate(ob), np.concatenate(osc), np.concatenate(oc)
+    top = np.argsort(-s, kind="stable")[:max_det]
+    return b[top], s[top], c[top]
+
+
 def predict_arrays(model, image):
     """-> boxes [K,4] xyxy original pixels, scores [K], class ids [K] (sorted by score)."""
+    if "members" in model:
+        preds = [predict_arrays(m, image) for m in model["members"]]
+        return wbf(preds, [m["weight"] for m in model["members"]], model["wbf_iou"])
     if image.ndim == 2:
         image = np.stack([image] * 3, -1)
     elif image.shape[2] == 4:
@@ -159,7 +224,8 @@ def predict_arrays(model, image):
     h, w = image.shape[:2]
     lb, r, left, top = letterbox(np.ascontiguousarray(image), model["imgsz"])
     x = np.ascontiguousarray(lb.transpose(2, 0, 1)[None], dtype=np.float32) / 255.0
-    run = lambda t: head(model["sess"].run(None, {model["input"]: t}), model["nl"], model["reg_max"])
+    run = lambda t: head(model["sess"].run(model.get("outputs"), {model["input"]: t, **model.get("dummy", {})}),
+                         model["nl"], model["reg_max"])
     levels, tta = run(x), model.get("tta", "")
     if tta == "flip":  # average the two predictions anchor by anchor
         f = unflip(run(np.ascontiguousarray(x[..., ::-1])))
