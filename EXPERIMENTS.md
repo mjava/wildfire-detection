@@ -110,7 +110,7 @@ boxes), 960 px, 9 h on 2x T4 (19 epochs, batch 32, SGD lr0 0.01, cosine). COCO v
   | 1120, flip, standard NMS | 0.3358 | 0.5293 | 0.2109 | 0.2637 | 0.5328 | 2004 / 2775 |
 
   Soft-NMS ties standard NMS on mAP50-95 (0.3499 vs 0.3500) and raises mAP50 by 0.013, but the score is mAP50-95:
-  kept standard NMS. 1120 px is worse overall: Smoke drops 4.6 points (large plumes outgrow the receptive field)
+  kept standard NMS. 1120 px is worse overall: Smoke drops 4.6 points (possibly because large plumes no longer fit the deepest feature level)
   while vehicles gain 0.8. 960 px + flip + standard NMS stays the submission.
 
 ## 3. Leaderboard
