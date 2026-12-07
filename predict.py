@@ -8,6 +8,8 @@ sigmoid and class-aware NMS run here in float -- they have no learned parameters
 Optional test-time augmentation (model metadata "tta" or env WFD_TTA): "flip" also runs the
 mirrored image and averages both predictions anchor by anchor; "flip-nms" pools both box sets
 before NMS.
+Optional Soft-NMS (metadata "soft_nms_sigma" or env WFD_SOFT_NMS_SIGMA, e.g. 0.5): instead of deleting
+boxes that overlap a kept box, their scores decay by exp(-IoU^2 / sigma) (Gaussian Soft-NMS).
 
 Local use:
   python predict.py --model model.onnx --source images/ --out detections.json
@@ -55,6 +57,7 @@ def load_model(model_path: str):
         "imgsz": int(os.environ.get("WFD_IMGSZ", cfg.get("imgsz", 640))),
         "iou": float(os.environ.get("WFD_IOU", cfg.get("iou", IOU))),
         "tta": os.environ.get("WFD_TTA", cfg.get("tta", "")),
+        "soft_nms_sigma": float(os.environ.get("WFD_SOFT_NMS_SIGMA", cfg.get("soft_nms_sigma", 0)) or 0),
     }
 
 
@@ -124,6 +127,29 @@ def nms(boxes, scores, iou_thr):
     return np.asarray(keep, dtype=np.int64)
 
 
+def soft_nms(boxes, scores, sigma):
+    """Gaussian Soft-NMS: -> (indices of the top MAX_DET boxes, their decayed scores)."""
+    scores = scores.astype(np.float32).copy()
+    idx = np.arange(len(scores))
+    x1, y1, x2, y2 = boxes.T
+    areas = np.clip(x2 - x1, 0, None) * np.clip(y2 - y1, 0, None)
+    keep, kept = [], []
+    while idx.size and len(keep) < MAX_DET:
+        j = int(scores.argmax())
+        i = idx[j]
+        keep.append(i)
+        kept.append(scores[j])
+        idx, scores = np.delete(idx, j), np.delete(scores, j)
+        iw = np.clip(np.minimum(x2[i], x2[idx]) - np.maximum(x1[i], x1[idx]), 0, None)
+        ih = np.clip(np.minimum(y2[i], y2[idx]) - np.maximum(y1[i], y1[idx]), 0, None)
+        inter = iw * ih
+        iou = inter / (areas[i] + areas[idx] - inter + 1e-9)
+        scores *= np.exp(-(iou * iou) / sigma)
+        live = scores > CONF  # boxes decayed below the confidence floor are dropped
+        idx, scores = idx[live], scores[live]
+    return np.asarray(keep, dtype=np.int64), np.asarray(kept, dtype=np.float32)
+
+
 def predict_arrays(model, image):
     """-> boxes [K,4] xyxy original pixels, scores [K], class ids [K] (sorted by score)."""
     if image.ndim == 2:
@@ -150,8 +176,13 @@ def predict_arrays(model, image):
         top_k = np.argpartition(-sc, MAX_CANDIDATES)[:MAX_CANDIDATES]
         ai, ci, sc = ai[top_k], ci[top_k], sc[top_k]
     b = boxes[ai]
-    keep = nms(b + ci[:, None].astype(np.float32) * 8192.0, sc, model.get("iou", IOU))  # class-aware via offset
-    b, sc, ci = b[keep], sc[keep], ci[keep]
+    shifted = b + ci[:, None].astype(np.float32) * 8192.0  # class-aware via offset
+    if model.get("soft_nms_sigma"):
+        keep, new_sc = soft_nms(shifted, sc, model["soft_nms_sigma"])
+        b, sc, ci = b[keep], new_sc, ci[keep]
+    else:
+        keep = nms(shifted, sc, model.get("iou", IOU))
+        b, sc, ci = b[keep], sc[keep], ci[keep]
     b[:, [0, 2]] = ((b[:, [0, 2]] - left) / r).clip(0, w)
     b[:, [1, 3]] = ((b[:, [1, 3]] - top) / r).clip(0, h)
     return b, sc, ci

@@ -94,6 +94,11 @@ boxes), 960 px, 9 h on 2x T4 (19 epochs, batch 32, SGD lr0 0.01, cosine). COCO v
   (109 vs 480 ms for w8_800), so 960 + flip should take ~325 ms median and ~500 ms p95 there, ~7 min for the
   5,002 test images with 4 workers.
   (An earlier test in section 0 pooled flip and a 1.2× scale with NMS: -0.3 mAP50-95.)
+- **Soft-NMS** (`predict.py`, model setting `soft_nms_sigma`): Gaussian Soft-NMS decays the scores of boxes
+  that overlap a kept box by exp(-IoU^2 / sigma) instead of deleting them; boxes below 0.001 are dropped and the
+  top 100 kept. On COCO128 with flip (YOLO11n w8, 3 classes): standard NMS 0.3069, sigma 0.3 0.3098, 0.5 0.3074,
+  0.7 0.3021; mAP50 drops with every sigma (more near-duplicates in the top 100). Same speed in the scoring image
+  (median 145 vs 146 ms). Wildfire test: notebook 06, second run (960 + flip with sigma 0.2 / 0.3 / 0.5; 1120 + flip).
 
 ## 3. Leaderboard
 

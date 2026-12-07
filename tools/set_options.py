@@ -2,7 +2,7 @@
 
   python -m tools.set_options --model ft960_w8_800.onnx --out ft960_w8_960_flip.onnx --imgsz 960 --tta flip
 predict.py reads these from the model's "wfd" metadata: imgsz (inference size), iou (NMS IoU threshold)
-and tta ("", "flip" or "flip-nms"). The weights are untouched.
+tta ("", "flip" or "flip-nms") and soft_nms_sigma (Gaussian Soft-NMS; absent = standard NMS). The weights are untouched.
 """
 from __future__ import annotations
 
@@ -19,6 +19,7 @@ def main():
     ap.add_argument("--imgsz", type=int, default=None)
     ap.add_argument("--iou", type=float, default=None)
     ap.add_argument("--tta", default=None, choices=["none", "flip", "flip-nms"])
+    ap.add_argument("--soft-nms-sigma", type=float, default=None, help="Gaussian Soft-NMS sigma; 0 = standard NMS")
     a = ap.parse_args()
     m = onnx.load(a.model)
     props = {p.key: p for p in m.metadata_props}
@@ -29,6 +30,8 @@ def main():
         meta["iou"] = a.iou
     if a.tta is not None:
         meta.pop("tta", None) if a.tta == "none" else meta.update(tta=a.tta)
+    if a.soft_nms_sigma is not None:
+        meta.pop("soft_nms_sigma", None) if a.soft_nms_sigma == 0 else meta.update(soft_nms_sigma=a.soft_nms_sigma)
     if "wfd" in props:
         m.metadata_props.remove(props["wfd"])
     p = m.metadata_props.add()
