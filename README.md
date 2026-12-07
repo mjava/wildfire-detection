@@ -42,7 +42,8 @@ See [EXPERIMENTS.md](EXPERIMENTS.md) for results.
    Then exports weights-only INT8, scores three sizes and three NMS IoU thresholds, and packages the best.
 5. `05_reexport`: CPU notebook. Re-exports notebook 04's checkpoint as weights-only INT8 (800, 960 px) and FP16 weights (800),
    evaluates each and writes `submission_<variant>_<size>.zip` (full INT8 lost 7.5 mAP on ft960).
-6. `06_tta`: CPU notebook. Scores flip TTA (`flip`, `flip-nms`) at 800 and 960 px against no TTA and packages the best.
+6. `06_tta`: CPU notebook. Scores flip TTA, Soft-NMS and inference sizes, and packages the best.
+7. `07_demo_images`: CPU notebook. Draws the model's boxes next to the ground truth on sample validation images (for the demo).
 
 Training, export and quantization use the scoring image's library versions (`requirements.txt`).
 `tools/test_in_docker.sh submission.zip val/images --map` runs a submission inside `najafabadiah/wildfire-eval:1`
