@@ -151,6 +151,21 @@ many members found it). COCO128 check (YOLO11n w8 at 640 + 800, both flip): 0.17
 (+1.8); WBF IoU 0.5 0.1877, 0.65 0.1812, 0.75 0.1799. Runs in the scoring image (128 images, median 271 ms locally).
 Single-model output is unchanged. Notebook 08 scores run 1 + run 2 fusions on the wildfire validation split: pending.
 
+**Notebook 08 (run 1 + run 2 ensembles, wildfire validation):** every fusion is worse than run 2 alone.
+
+| Variant | mAP50-95 | mAP50 | Fire | Smoke | Vehicle | median / p95 ms (Kaggle CPU) |
+|---|---|---|---|---|---|---|
+| B: ft640, 640, flip (LB 0.4546) | **0.3700** | 0.5630 | 0.2325 | 0.3652 | 0.5122 | 604 / 981 |
+| A+B (weights 1:2), WBF IoU 0.6 | 0.3614 | 0.5681 | 0.2252 | 0.3463 | 0.5127 | 1875 / 2786 |
+| A+B, WBF 0.6 | 0.3602 | 0.5661 | 0.2243 | 0.3395 | 0.5166 | 1875 / 2786 |
+| D+B (ft960 at 800), WBF 0.6 | 0.3563 | 0.5619 | 0.2217 | 0.3415 | 0.5057 | 1615 / 2342 |
+| A: ft960, 960, flip (LB 0.4302) | 0.3500 | 0.5406 | 0.2150 | 0.3097 | 0.5253 | 1251 / 1999 |
+| B+C (C = 50/50 weight average), WBF 0.6 | 0.3514 | 0.5578 | 0.2192 | 0.3447 | 0.4904 | 1211 / 1787 |
+
+The ensembles raise mAP50 slightly (+0.005) but lower mAP50-95: averaging box corners with a less accurate model
+blurs the localisation that IoU 0.75-0.95 rewards, and run 1's weaker Smoke drags the fused scores. Higher WBF IoU
+is better at every pairing (0.6 > 0.55 > 0.5), i.e. the less merging the better. Not submitted.
+
 ## 3. Leaderboard
 
 | Date | File | Local mAP50-95 | Public LB |
