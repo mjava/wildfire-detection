@@ -114,7 +114,7 @@ boxes), 960 px, 9 h on 2x T4 (19 epochs, batch 32, SGD lr0 0.01, cosine). COCO v
   while vehicles gain 0.8. 960 px + flip + standard NMS stays the submission.
 
 Run ft640 (2026-12-07, run 2): continues from ft960_best.pt, 170k organizer train images (notebook 03b pack, no
-public replay), 640 px, 9 h on 2x T4 (batch 64, SGD lr0 0.004). Scored by notebook 04 on **the pack's own val
+public replay), 640 px, 9 h on 2x T4 (27 epochs, batch 64, SGD lr0 0.004). Scored by notebook 04 on **the pack's own val
 split**, which is not the split above, so these numbers are not directly comparable with ft960:
 
 | Model file | imgsz | NMS IoU | mAP50-95 | mAP50 | Fire | Smoke | Vehicle | median / p95 ms |
