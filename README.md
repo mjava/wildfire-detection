@@ -65,6 +65,8 @@ python tools/live_demo.py --model model.onnx --source demo_images/   # folder sl
 ```
 
 Keys: right/space next, left previous, `f` flip TTA on/off, `+`/`-` score threshold, `s` save frame, `q` quit.
+The window shows the image beside a panel with the inference time and every detection's score; `--size 1920x1080`
+changes its size (default 1600x900).
 Images copied into the folder while it runs are picked up on the next keypress.
 
 ## Datasets and licenses
