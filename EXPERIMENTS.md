@@ -183,6 +183,19 @@ Run 3 is +0.0068 over run 2 at 640 without TTA (0.3718 vs 0.3650) and +0.0096 fo
 (+0.003: Fire and vehicles gain, Smoke loses 0.005). Flip adds +0.005 again; NMS IoU 0.7 stays best.
 Submitted: submission_ft640b_w8_704_flip.zip.
 
+Notebook 06, fourth run (ft640b, wildfire validation):
+
+| Variant | mAP50-95 | mAP50 | Fire | Smoke | Vehicle | median / p95 ms (Kaggle CPU) |
+|---|---|---|---|---|---|---|
+| ft640b FP32, 704, flip (before quantization) | 0.3796 | 0.5786 | 0.2439 | 0.3689 | 0.5261 | 753 / 1195 |
+| ft640b w8, 704, flip (submitted, from notebook 04) | **0.3796** | 0.5784 | 0.2434 | 0.3696 | 0.5259 | 521 / 823 |
+| ft640b w8, 736, flip | 0.3765 | 0.5780 | 0.2440 | 0.3555 | 0.5299 | 828 / 1266 |
+| ft640b w8, 768, flip | 0.3737 | 0.5766 | 0.2435 | 0.3445 | 0.5331 | 883 / 1397 |
+
+Weights-only INT8 costs nothing measurable on run 3 (0.3796 vs 0.3796; per class within ±0.0007). 704 px is the
+peak: above it vehicles keep gaining but Smoke falls 1.4 and 2.5 points, as it did for run 2. ONNX file 2,703,173
+bytes; with predict.py 2,716,428 (limit 6,291,456).
+
 ## 3. Leaderboard
 
 | Date | File | Local mAP50-95 | Public LB |
@@ -192,7 +205,7 @@ Submitted: submission_ft640b_w8_704_flip.zip.
 | 2026-12-07 | submission_ft960_w8_960_flip.zip (weights-only INT8, 960, flip TTA) | 0.350 | **0.4302** |
 | 2026-12-07 | submission_ft640_w8_640.zip (run 2, weights-only INT8, 640, no TTA; server median 76.8 ms) | 0.365 (pack val split) | **0.4464** |
 | 2026-12-07 | submission_ft640_w8_640_flip.zip (run 2, weights-only INT8, 640, flip TTA; server median 178.7 ms) | 0.370 | **0.4546** |
-| 2026-12-08 | submission_ft640b_w8_704_flip.zip (run 3, weights-only INT8, 704, flip TTA) | 0.380 | pending |
+| 2026-12-08 | submission_ft640b_w8_704_flip.zip (run 3, weights-only INT8, 704, flip TTA; server median 208.8 ms, mAP50 0.7092) | 0.380 | **0.4683** |
 
 Server for the w8_800 submission: 2,710,164 bytes, "100.0% of weights INT8. Counted as an INT8 model.",
 5,002 test images in 160 s with 4 workers, median 109.1 ms/image (Kaggle CPU: 425 ms), 276,267 detections.
