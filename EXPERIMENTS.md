@@ -94,15 +94,24 @@ boxes), 960 px, 9 h on 2x T4 (19 epochs, batch 32, SGD lr0 0.01, cosine). COCO v
   (109 vs 480 ms for w8_800), so 960 + flip should take ~325 ms median and ~500 ms p95 there, ~7 min for the
   5,002 test images with 4 workers.
   (An earlier test in section 0 pooled flip and a 1.2× scale with NMS: -0.3 mAP50-95.)
+- **Soft-NMS** (`predict.py`, model setting `soft_nms_sigma`): Gaussian Soft-NMS decays the scores of boxes
+  that overlap a kept box by exp(-IoU^2 / sigma) instead of deleting them; boxes below 0.001 are dropped and the
+  top 100 kept. On COCO128 with flip (YOLO11n w8, 3 classes): standard NMS 0.3069, sigma 0.3 0.3098, 0.5 0.3074,
+  0.7 0.3021; mAP50 drops with every sigma (more near-duplicates in the top 100). Same speed in the scoring image
+  (median 145 vs 146 ms).
 - **Notebook 06, second run (ft960 weights-only INT8, wildfire validation):**
 
   | Variant | mAP50-95 | mAP50 | Fire | Smoke | Vehicle | median / p95 ms (Kaggle CPU) |
   |---|---|---|---|---|---|---|
   | 960, flip, standard NMS (first run; LB 0.4302) | **0.3500** | 0.5406 | 0.2150 | 0.3097 | 0.5253 | 1429 / 2172 |
+  | 960, flip, Soft-NMS 0.3 | 0.3499 | 0.5536 | 0.2188 | 0.3084 | 0.5226 | 1484 / 2094 |
+  | 960, flip, Soft-NMS 0.5 | 0.3480 | 0.5416 | 0.2164 | 0.3060 | 0.5217 | 1472 / 2088 |
+  | 960, flip, Soft-NMS 0.2 | 0.3472 | 0.5542 | 0.2172 | 0.3053 | 0.5191 | 1471 / 2135 |
   | 1120, flip, standard NMS | 0.3358 | 0.5293 | 0.2109 | 0.2637 | 0.5328 | 2004 / 2775 |
 
-  1120 px is worse overall: Smoke drops 4.6 points (possibly because large plumes no longer fit the deepest feature level)
-  while vehicles gain 0.8. 960 px + flip stays the submission.
+  Soft-NMS ties standard NMS on mAP50-95 (0.3499 vs 0.3500) and raises mAP50 by 0.013, but the score is mAP50-95:
+  kept standard NMS. 1120 px is worse overall: Smoke drops 4.6 points (possibly because large plumes no longer fit the deepest feature level)
+  while vehicles gain 0.8. 960 px + flip + standard NMS stays the submission.
 
 Run ft640 (2026-12-07, run 2): continues from ft960_best.pt, 170k organizer train images (notebook 03b pack, no
 public replay), 640 px, 9 h on 2x T4 (27 epochs, batch 64, SGD lr0 0.004). Scored by notebook 04 on **the pack's own val
