@@ -55,6 +55,18 @@ offline on 2 CPUs and reports latency and mAP.
 
 Before uploading, also run the organizers' `check_submission.py` (from the starting kit) on the unzipped folder.
 
+## Live demo
+
+`tools/live_demo.py` runs the submission's ONNX model through `predict.py` (same settings the scorer uses) and
+draws its boxes live. It needs only `pip install numpy opencv-python onnxruntime`, and runs on a laptop CPU:
+
+```bash
+python tools/live_demo.py --model model.onnx --source demo_images/   # folder slideshow; also a video file or 0 for webcam
+```
+
+Keys: right/space next, left previous, `f` flip TTA on/off, `+`/`-` score threshold, `s` save frame, `q` quit.
+Images copied into the folder while it runs are picked up on the next keypress.
+
 ## Datasets and licenses
 
 - **Organizer training set:** provided by Bayes Studio.
