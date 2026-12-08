@@ -167,7 +167,7 @@ blurs the localisation that IoU 0.75-0.95 rewards, and run 1's weaker Smoke drag
 is better at every pairing (0.6 > 0.55 > 0.5), i.e. the less merging the better. Not submitted.
 
 Run ft640b (2026-12-08, run 3): continues from ft640_best.pt (run 2) on the same 170k organizer images, 640 px,
-9 h on 2x T4, SGD lr0 0.002 (half of run 2's). Scored by notebook 04 on the same 6,000-image validation split:
+9 h on 2x T4 (26 epochs), SGD lr0 0.002 (half of run 2's). Scored by notebook 04 on the same 6,000-image validation split:
 
 | Model file | imgsz | NMS IoU | TTA | mAP50-95 | mAP50 | Fire | Smoke | Vehicle | median / p95 ms (Kaggle CPU) |
 |---|---|---|---|---|---|---|---|---|---|
