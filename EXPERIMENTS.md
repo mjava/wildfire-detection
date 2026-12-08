@@ -166,6 +166,23 @@ The ensembles raise mAP50 slightly (+0.005) but lower mAP50-95: averaging box co
 blurs the localisation that IoU 0.75-0.95 rewards, and run 1's weaker Smoke drags the fused scores. Higher WBF IoU
 is better at every pairing (0.6 > 0.55 > 0.5), i.e. the less merging the better. Not submitted.
 
+Run ft640b (2026-12-08, run 3): continues from ft640_best.pt (run 2) on the same 170k organizer images, 640 px,
+9 h on 2x T4, SGD lr0 0.002 (half of run 2's). Scored by notebook 04 on the same 6,000-image validation split:
+
+| Model file | imgsz | NMS IoU | TTA | mAP50-95 | mAP50 | Fire | Smoke | Vehicle | median / p95 ms (Kaggle CPU) |
+|---|---|---|---|---|---|---|---|---|---|
+| ft640b weights-only INT8 | 704 | 0.7 | flip | **0.3796** | 0.5784 | 0.2434 | 0.3696 | 0.5259 | 521 / 823 |
+| ft640b weights-only INT8 | 704 | 0.7 | - | 0.3746 | 0.5740 | 0.2399 | 0.3660 | 0.5180 | 266 / 437 |
+| ft640b weights-only INT8 | 704 | 0.6 | - | 0.3737 | 0.5822 | 0.2399 | 0.3649 | 0.5164 | 263 / 430 |
+| ft640b weights-only INT8 | 640 | 0.7 | - | 0.3718 | 0.5683 | 0.2353 | 0.3707 | 0.5094 | 207 / 370 |
+| ft640b weights-only INT8 | 704 | 0.5 | - | 0.3704 | 0.5848 | 0.2389 | 0.3596 | 0.5127 | 259 / 450 |
+| ft640b weights-only INT8 | 576 | 0.7 | - | 0.3665 | 0.5627 | 0.2351 | 0.3695 | 0.4948 | 180 / 313 |
+
+Run 3 is +0.0068 over run 2 at 640 without TTA (0.3718 vs 0.3650) and +0.0096 for the submitted variants
+(0.3796 at 704 + flip vs 0.3700 at 640 + flip). Every class improves. Unlike run 2, 704 px now beats 640
+(+0.003: Fire and vehicles gain, Smoke loses 0.005). Flip adds +0.005 again; NMS IoU 0.7 stays best.
+Submitted: submission_ft640b_w8_704_flip.zip.
+
 ## 3. Leaderboard
 
 | Date | File | Local mAP50-95 | Public LB |
@@ -175,6 +192,7 @@ is better at every pairing (0.6 > 0.55 > 0.5), i.e. the less merging the better.
 | 2026-12-07 | submission_ft960_w8_960_flip.zip (weights-only INT8, 960, flip TTA) | 0.350 | **0.4302** |
 | 2026-12-07 | submission_ft640_w8_640.zip (run 2, weights-only INT8, 640, no TTA; server median 76.8 ms) | 0.365 (pack val split) | **0.4464** |
 | 2026-12-07 | submission_ft640_w8_640_flip.zip (run 2, weights-only INT8, 640, flip TTA; server median 178.7 ms) | 0.370 | **0.4546** |
+| 2026-12-08 | submission_ft640b_w8_704_flip.zip (run 3, weights-only INT8, 704, flip TTA) | 0.380 | pending |
 
 Server for the w8_800 submission: 2,710,164 bytes, "100.0% of weights INT8. Counted as an INT8 model.",
 5,002 test images in 160 s with 4 workers, median 109.1 ms/image (Kaggle CPU: 425 ms), 276,267 detections.
